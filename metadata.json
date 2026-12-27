@@ -1,0 +1,6 @@
+{
+  "name": "Ittefaq Homeo",
+  "description": "Patient records, visit prescriptions, and homeopathic remedy stock tracker for Ittefaq Homeo clinic.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
