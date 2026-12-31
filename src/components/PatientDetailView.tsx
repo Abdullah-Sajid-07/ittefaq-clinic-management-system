@@ -1,4 +1,6 @@
 import React, { useMemo } from 'react';
+import { motion } from 'framer-motion';
+import { ArrowLeft, Pencil, Plus, ReceiptText } from 'lucide-react';
 import { Patient, SaleReceipt, VisitRecord } from '../types/clinic';
 import {
   buildPatientMedicationTimeline,
@@ -10,6 +12,8 @@ import {
   getSaleItemCategoryLabel,
   parseStockQuantity,
 } from '../utils/format';
+import { EmptyVisitsIllustration } from './BotanicalGraphics';
+import { CARD_TRANSITION, getStaggerDelay } from './MotionPrimitives';
 
 interface PatientDetailViewProps {
   patient: Patient;
@@ -55,40 +59,37 @@ export const PatientDetailView: React.FC<PatientDetailViewProps> = ({
         }`}
       >
         {showBackButton && (
-          <button
+          <motion.button
             type="button"
+            whileTap={{ scale: 0.97 }}
             onClick={onBack}
-            className="inline-flex items-center justify-center gap-1 min-h-11 bg-surface-container-lowest text-on-surface border border-outline-variant rounded-full px-3 sm:px-4 shadow-card transition-all duration-state-change ease-state-change hover:border-primary/40 active:scale-[0.98] shrink-0 cursor-pointer lg:hidden"
+            className="interactive-lift inline-flex items-center justify-center gap-1.5 min-h-11 bg-surface-container-lowest text-on-surface border border-outline-variant rounded-full px-3 sm:px-4 shadow-card hover:border-primary/40 shrink-0 cursor-pointer lg:hidden"
           >
-            <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-              arrow_back
-            </span>
+            <ArrowLeft className="w-[18px] h-[18px]" strokeWidth={2} aria-hidden="true" />
             <span className="font-label text-label-md sm:text-label-lg whitespace-nowrap">Back</span>
-          </button>
+          </motion.button>
         )}
 
         <div className="flex items-center gap-2 shrink-0">
-          <button
+          <motion.button
             type="button"
+            whileTap={{ scale: 0.97 }}
             onClick={onCharge}
-            className="inline-flex items-center justify-center gap-1 min-h-11 bg-surface-container-lowest text-primary border border-outline-variant rounded-full px-3 sm:px-4 shadow-card transition-all duration-state-change ease-state-change hover:border-primary/40 active:scale-[0.98] shrink-0 cursor-pointer"
+            className="interactive-lift inline-flex items-center justify-center gap-1.5 min-h-11 bg-surface-container-lowest text-primary border border-outline-variant rounded-full px-3 sm:px-4 shadow-card hover:border-primary/40 shrink-0 cursor-pointer"
           >
-            <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-              point_of_sale
-            </span>
+            <ReceiptText className="w-[18px] h-[18px]" strokeWidth={2} aria-hidden="true" />
             <span className="font-label text-label-md sm:text-label-lg whitespace-nowrap">New bill</span>
-          </button>
+          </motion.button>
 
-          <button
+          <motion.button
             type="button"
+            whileTap={{ scale: 0.97 }}
             onClick={onNewVisit}
-            className="inline-flex items-center justify-center gap-1.5 min-h-11 bg-primary text-on-primary rounded-full px-3.5 sm:px-5 shadow-card transition-all duration-state-change ease-state-change hover:bg-on-primary-container active:scale-[0.98] shrink-0 cursor-pointer"
+            className="interactive-lift inline-flex items-center justify-center gap-1.5 min-h-11 bg-primary text-on-primary rounded-full px-3.5 sm:px-5 shadow-card hover:bg-on-primary-container shrink-0 cursor-pointer"
           >
-            <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-              add
-            </span>
+            <Plus className="w-[18px] h-[18px]" strokeWidth={2.2} aria-hidden="true" />
             <span className="font-label text-label-md sm:text-label-lg whitespace-nowrap">New visit</span>
-          </button>
+          </motion.button>
         </div>
       </header>
 
@@ -106,9 +107,7 @@ export const PatientDetailView: React.FC<PatientDetailViewProps> = ({
               title="Edit patient details"
               className="min-h-11 min-w-11 -mr-2 -mt-1 rounded-full flex items-center justify-center text-on-surface-variant hover:text-primary hover:bg-surface-container-low transition-colors duration-state-change ease-state-change shrink-0 cursor-pointer"
             >
-              <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-                edit
-              </span>
+              <Pencil className="w-[18px] h-[18px]" strokeWidth={2} aria-hidden="true" />
             </button>
           </div>
 
@@ -175,37 +174,39 @@ export const PatientDetailView: React.FC<PatientDetailViewProps> = ({
           </header>
 
           {entryCount === 0 ? (
-            <div className="px-5 py-8 flex flex-col items-center text-center gap-3">
-              <span
-                className="material-symbols-outlined text-3xl text-outline"
-                aria-hidden="true"
-              >
-                medication
-              </span>
-              <p className="font-body text-body-md text-on-surface-variant max-w-xs">
+            <div className="px-5 py-9 flex flex-col items-center text-center gap-2.5">
+              <EmptyVisitsIllustration className="w-36 h-26" />
+              <p className="font-body text-body-md text-[#233329] max-w-xs">
                 No visits or medicines recorded yet for {patient.name}.
               </p>
-              <button
+              <motion.button
                 type="button"
+                whileTap={{ scale: 0.97 }}
                 onClick={onNewVisit}
-                className="inline-flex items-center justify-center gap-2 min-h-11 bg-primary-container text-on-primary-container rounded-full px-4 font-label text-label-md hover:bg-secondary-container transition-colors cursor-pointer"
+                className="interactive-lift mt-1 inline-flex items-center justify-center gap-2 min-h-11 bg-primary-container text-on-primary-container rounded-full px-4 font-label text-label-md hover:bg-secondary-container cursor-pointer"
               >
-                <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
-                  add
-                </span>
-                Record first visit
-              </button>
+                <Plus className="w-[17px] h-[17px]" strokeWidth={2.2} aria-hidden="true" />
+                <span>Record first visit</span>
+              </motion.button>
             </div>
           ) : (
             <ol className="divide-y divide-outline-variant">
-              {timeline.map((entry) => {
+              {timeline.map((entry, idx) => {
                 if (entry.kind === 'visit') {
                   const { visit, remedies, receipt, amountCharged } = entry;
                   const looseGroups = getLooseMedicineGroups(remedies);
                   const stockRemedies = remedies.filter((r) => r.source === 'stock');
 
                   return (
-                    <li key={entry.id}>
+                    <motion.li
+                      key={entry.id}
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{
+                        ...CARD_TRANSITION,
+                        delay: getStaggerDelay(idx),
+                      }}
+                    >
                       <article className="px-5 py-4 flex flex-col gap-3">
                         {/* Top row: Visit date + Edit action */}
                         <div className="flex items-center justify-between gap-3">
@@ -370,14 +371,22 @@ export const PatientDetailView: React.FC<PatientDetailViewProps> = ({
                           ) : null}
                         </div>
                       </article>
-                    </li>
+                    </motion.li>
                   );
                 }
 
                 // Standalone unlinked POS receipt
                 const { receipt, amountCharged } = entry;
                 return (
-                  <li key={entry.id}>
+                  <motion.li
+                    key={entry.id}
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{
+                      ...CARD_TRANSITION,
+                      delay: getStaggerDelay(idx),
+                    }}
+                  >
                     <article className="px-5 py-4 flex flex-col gap-3">
                       <div className="flex items-center justify-between gap-3">
                         <div className="flex items-center gap-2 min-w-0 flex-wrap">
@@ -463,7 +472,7 @@ export const PatientDetailView: React.FC<PatientDetailViewProps> = ({
                         )}
                       </div>
                     </article>
-                  </li>
+                  </motion.li>
                 );
               })}
             </ol>

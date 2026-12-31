@@ -1,0 +1,528 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ── Global Primitives ─────────────────────────────────────────────
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.uid is string;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true && request.auth.token.email is string;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email.lower() == 'abdullaharian247@gmail.com';
+    }
+
+    function memberPath(clinicId, uid) {
+      return /databases/$(database)/documents/clinics/$(clinicId)/members/$(uid);
+    }
+
+    function invitePath(clinicId, inviteId) {
+      return /databases/$(database)/documents/clinics/$(clinicId)/invites/$(inviteId);
+    }
+
+    function isClinicMember(clinicId) {
+      return isVerifiedUser() && (
+        exists(memberPath(clinicId, request.auth.uid)) ||
+        (clinicId == 'ittefaq-homeo-main' && isBootstrappedAdmin())
+      );
+    }
+
+    function clinicRole(clinicId) {
+      return exists(memberPath(clinicId, request.auth.uid))
+        ? get(memberPath(clinicId, request.auth.uid)).data.role
+        : ((clinicId == 'ittefaq-homeo-main' && isBootstrappedAdmin()) ? 'admin' : '');
+    }
+
+    function isClinicAdmin(clinicId) {
+      return isClinicMember(clinicId) && (
+        clinicRole(clinicId) == 'admin' ||
+        (clinicId == 'ittefaq-homeo-main' && isBootstrappedAdmin())
+      );
+    }
+
+    function isClinicClinician(clinicId) {
+      return isClinicMember(clinicId) && (
+        clinicRole(clinicId) in ['admin', 'doctor'] ||
+        (clinicId == 'ittefaq-homeo-main' && isBootstrappedAdmin())
+      );
+    }
+
+    // ── Entity Validators ─────────────────────────────────────────────
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'activeClinicId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'activeClinicId', 'createdAt', 'updatedAt'])
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.email.lower() == request.auth.token.email.lower()
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && isValidId(data.activeClinicId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClinic(data, clinicId) {
+      return data.keys().hasAll(['id', 'name', 'ownerUid', 'ownerEmail', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'ownerUid', 'ownerEmail', 'createdAt', 'updatedAt'])
+        && data.id == clinicId
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && isValidId(data.ownerUid)
+        && data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 200
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClinicMember(data, clinicId, memberUid) {
+      return data.keys().hasAll(['uid', 'clinicId', 'email', 'displayName', 'role', 'addedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'clinicId', 'email', 'displayName', 'role', 'inviteId', 'addedByUid', 'createdAt', 'updatedAt'])
+        && data.uid == memberUid
+        && isValidId(data.uid)
+        && data.clinicId == clinicId
+        && isValidId(data.clinicId)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['admin', 'doctor', 'staff']
+        && (!data.keys().hasAny(['inviteId']) || isValidId(data.inviteId))
+        && isValidId(data.addedByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClinicInvite(data, clinicId, inviteId) {
+      return data.keys().hasAll(['id', 'clinicId', 'email', 'role', 'active', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'clinicId', 'email', 'role', 'active', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.id == inviteId
+        && isValidId(data.id)
+        && data.clinicId == clinicId
+        && isValidId(data.clinicId)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.role in ['doctor', 'staff']
+        && data.active is bool
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPatient(data, clinicId, patientId) {
+      return data.keys().hasAll([
+          'id', 'clinicId', 'patientCode', 'name', 'relation', 'guardianName',
+          'age', 'area', 'phone', 'complaint', 'visits', 'createdAt',
+          'updatedAtMs', 'version', 'createdByUid', 'updatedByUid',
+          'serverCreatedAt', 'serverUpdatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'clinicId', 'patientCode', 'name', 'relation', 'guardianName',
+          'age', 'area', 'phone', 'complaint', 'visits', 'createdAt',
+          'updatedAtMs', 'version', 'createdByUid', 'updatedByUid',
+          'serverCreatedAt', 'serverUpdatedAt'
+        ])
+        && data.id == patientId
+        && isValidId(data.id)
+        && data.clinicId == clinicId
+        && isValidId(data.clinicId)
+        && data.patientCode is string && data.patientCode.size() >= 1 && data.patientCode.size() <= 32
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.relation in ['S/O', 'D/O', 'W/O', 'C/O']
+        && data.guardianName is string && data.guardianName.size() <= 120
+        && data.age is number && data.age >= 0 && data.age <= 130
+        && data.area is string && data.area.size() <= 120
+        && data.phone is string && data.phone.size() <= 32
+        && data.complaint is string && data.complaint.size() <= 600
+        && data.visits is list && data.visits.size() <= 200
+        && (data.visits.size() == 0 || data.visits[0] is map)
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 40
+        && data.updatedAtMs is number && data.updatedAtMs >= 0
+        && data.version is number && data.version >= 1
+        && isValidId(data.createdByUid)
+        && isValidId(data.updatedByUid)
+        && data.serverCreatedAt is timestamp
+        && data.serverUpdatedAt is timestamp;
+    }
+
+    function isValidStockItem(data, clinicId, stockId) {
+      return data.keys().hasAll([
+          'id', 'clinicId', 'remedy', 'potency', 'quantity', 'minThreshold',
+          'unit', 'lastUpdated', 'updatedAtMs', 'version', 'updatedByUid',
+          'serverCreatedAt', 'serverUpdatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'clinicId', 'remedy', 'potency', 'quantity', 'minThreshold',
+          'unit', 'price', 'lastUpdated', 'updatedAtMs', 'version', 'updatedByUid',
+          'serverCreatedAt', 'serverUpdatedAt'
+        ])
+        && data.id == stockId
+        && isValidId(data.id)
+        && data.clinicId == clinicId
+        && isValidId(data.clinicId)
+        && data.remedy is string && data.remedy.size() >= 1 && data.remedy.size() <= 120
+        && data.potency is string && data.potency.size() >= 1 && data.potency.size() <= 40
+        && data.quantity is number && data.quantity >= 0 && data.quantity <= 1000000
+        && data.minThreshold is number && data.minThreshold >= 0 && data.minThreshold <= 100000
+        && data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 40
+        && (!data.keys().hasAny(['price']) || (data.price is number && data.price >= 0 && data.price <= 10000000))
+        && data.lastUpdated is string && data.lastUpdated.size() >= 1 && data.lastUpdated.size() <= 40
+        && data.updatedAtMs is number && data.updatedAtMs >= 0
+        && data.version is number && data.version >= 1
+        && isValidId(data.updatedByUid)
+        && data.serverCreatedAt is timestamp
+        && data.serverUpdatedAt is timestamp;
+    }
+
+    function isValidSaleReceipt(data, clinicId, saleId) {
+      return data.keys().hasAll([
+          'id', 'clinicId', 'receiptNumber', 'createdAt', 'customerName',
+          'items', 'subtotal', 'discount', 'total', 'paymentMethod',
+          'updatedAtMs', 'createdByUid', 'serverCreatedAt', 'serverUpdatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'clinicId', 'receiptNumber', 'createdAt', 'patientId', 'visitId',
+          'customerName', 'items', 'subtotal', 'discount', 'total', 'paymentMethod',
+          'note', 'updatedAtMs', 'createdByUid', 'serverCreatedAt', 'serverUpdatedAt'
+        ])
+        && data.id == saleId
+        && isValidId(data.id)
+        && data.clinicId == clinicId
+        && isValidId(data.clinicId)
+        && data.receiptNumber is string && data.receiptNumber.size() >= 1 && data.receiptNumber.size() <= 40
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 40
+        && (!data.keys().hasAny(['patientId']) || (data.patientId is string && data.patientId.size() <= 128))
+        && (!data.keys().hasAny(['visitId']) || (data.visitId is string && data.visitId.size() <= 128))
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 100
+        && data.items[0] is map
+        && data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 100000000
+        && data.discount is number && data.discount >= 0 && data.discount <= data.subtotal
+        && data.total is number && data.total >= 0 && data.total <= 100000000
+        && data.paymentMethod in ['Cash', 'Card', 'Transfer']
+        && (!data.keys().hasAny(['note']) || (data.note is string && data.note.size() <= 500))
+        && data.updatedAtMs is number && data.updatedAtMs >= 0
+        && isValidId(data.createdByUid)
+        && data.serverCreatedAt is timestamp
+        && data.serverUpdatedAt is timestamp;
+    }
+
+    function isValidPurchase(data, clinicId, purchaseId) {
+      return data.keys().hasAll([
+          'id', 'clinicId', 'stockItemId', 'remedy', 'potency', 'unit',
+          'quantityAdded', 'unitCost', 'totalCost', 'purchasedAt',
+          'updatedAtMs', 'createdByUid', 'serverCreatedAt', 'serverUpdatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'clinicId', 'stockItemId', 'remedy', 'potency', 'unit',
+          'quantityAdded', 'unitCost', 'totalCost', 'supplier', 'invoiceNo',
+          'purchasedAt', 'note', 'updatedAtMs', 'createdByUid',
+          'serverCreatedAt', 'serverUpdatedAt'
+        ])
+        && data.id == purchaseId
+        && isValidId(data.id)
+        && data.clinicId == clinicId
+        && isValidId(data.clinicId)
+        && isValidId(data.stockItemId)
+        && data.remedy is string && data.remedy.size() >= 1 && data.remedy.size() <= 120
+        && data.potency is string && data.potency.size() >= 1 && data.potency.size() <= 40
+        && data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 40
+        && data.quantityAdded is number && data.quantityAdded >= 1 && data.quantityAdded <= 100000
+        && data.unitCost is number && data.unitCost >= 0 && data.unitCost <= 10000000
+        && data.totalCost is number && data.totalCost >= 0 && data.totalCost <= 100000000
+        && (!data.keys().hasAny(['supplier']) || (data.supplier is string && data.supplier.size() <= 120))
+        && (!data.keys().hasAny(['invoiceNo']) || (data.invoiceNo is string && data.invoiceNo.size() <= 64))
+        && data.purchasedAt is string && data.purchasedAt.size() >= 1 && data.purchasedAt.size() <= 40
+        && (!data.keys().hasAny(['note']) || (data.note is string && data.note.size() <= 400))
+        && data.updatedAtMs is number && data.updatedAtMs >= 0
+        && isValidId(data.createdByUid)
+        && data.serverCreatedAt is timestamp
+        && data.serverUpdatedAt is timestamp;
+    }
+
+    function isValidSyncOp(data, clinicId, opId) {
+      return data.keys().hasAll([
+          'id', 'clinicId', 'entityType', 'entityId', 'opType',
+          'appliedByUid', 'appliedAtMs', 'serverCreatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'clinicId', 'entityType', 'entityId', 'opType',
+          'appliedByUid', 'appliedAtMs', 'serverCreatedAt'
+        ])
+        && data.id == opId
+        && isValidId(data.id)
+        && data.clinicId == clinicId
+        && isValidId(data.clinicId)
+        && data.entityType in ['patient', 'stock', 'sale', 'purchase']
+        && isValidId(data.entityId)
+        && data.opType is string && data.opType.size() >= 1 && data.opType.size() <= 40
+        && data.appliedByUid == request.auth.uid
+        && isValidId(data.appliedByUid)
+        && data.appliedAtMs is number && data.appliedAtMs >= 0
+        && data.serverCreatedAt is timestamp;
+    }
+
+    // ── Collection Rules ──────────────────────────────────────────────
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isBootstrappedAdmin());
+      allow list: if isVerifiedUser() && existing().uid == request.auth.uid;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'activeClinicId', 'updatedAt'])
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /clinics/{clinicId} {
+      allow get: if isValidId(clinicId) && (isClinicMember(clinicId) || (clinicId == 'ittefaq-homeo-main' && isBootstrappedAdmin()));
+      allow list: if isVerifiedUser() && existing().ownerUid == request.auth.uid;
+      allow create: if isValidId(clinicId)
+        && isVerifiedUser()
+        && isValidClinic(incoming(), clinicId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().ownerEmail.lower() == request.auth.token.email.lower()
+        && (clinicId != 'ittefaq-homeo-main' || isBootstrappedAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(clinicId)
+        && isClinicAdmin(clinicId)
+        && isValidClinic(incoming(), clinicId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt'])
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().ownerEmail == existing().ownerEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+
+      match /members/{memberUid} {
+        allow get: if isValidId(clinicId) && isValidId(memberUid) && (
+          (isVerifiedUser() && request.auth.uid == memberUid) ||
+          isClinicMember(clinicId)
+        );
+        allow list: if isClinicMember(clinicId) && existing().clinicId == clinicId;
+        allow create: if isValidId(clinicId)
+          && isValidId(memberUid)
+          && isVerifiedUser()
+          && isValidClinicMember(incoming(), clinicId, memberUid)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            (clinicId == 'ittefaq-homeo-main' && isBootstrappedAdmin() && memberUid == request.auth.uid && incoming().role == 'admin' && incoming().addedByUid == request.auth.uid) ||
+            (isClinicAdmin(clinicId) && incoming().addedByUid == request.auth.uid) ||
+            (
+              memberUid == request.auth.uid
+              && incoming().keys().hasAny(['inviteId'])
+              && exists(invitePath(clinicId, incoming().inviteId))
+              && get(invitePath(clinicId, incoming().inviteId)).data.active == true
+              && get(invitePath(clinicId, incoming().inviteId)).data.email.lower() == request.auth.token.email.lower()
+              && incoming().email.lower() == request.auth.token.email.lower()
+              && incoming().role == get(invitePath(clinicId, incoming().inviteId)).data.role
+            )
+          );
+        allow update: if isValidId(clinicId)
+          && isValidId(memberUid)
+          && isClinicAdmin(clinicId)
+          && isValidClinicMember(incoming(), clinicId, memberUid)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName', 'updatedAt'])
+          && incoming().uid == existing().uid
+          && incoming().clinicId == existing().clinicId
+          && incoming().email == existing().email
+          && incoming().addedByUid == existing().addedByUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(clinicId) && isValidId(memberUid) && isClinicAdmin(clinicId) && memberUid != request.auth.uid;
+      }
+
+      match /invites/{inviteId} {
+        allow get: if isValidId(clinicId) && isValidId(inviteId) && (
+          isClinicAdmin(clinicId) ||
+          (isVerifiedUser() && resource != null && (
+            existing().email == request.auth.token.email ||
+            existing().email == request.auth.token.email.lower()
+          ))
+        );
+        allow list: if (isClinicAdmin(clinicId) && existing().clinicId == clinicId)
+          || (isVerifiedUser() && existing().clinicId == clinicId && (
+            existing().email == request.auth.token.email ||
+            existing().email == request.auth.token.email.lower()
+          ));
+        allow create: if isValidId(clinicId)
+          && isValidId(inviteId)
+          && isClinicAdmin(clinicId)
+          && isValidClinicInvite(incoming(), clinicId, inviteId)
+          && incoming().createdByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(clinicId)
+          && isValidId(inviteId)
+          && isValidClinicInvite(incoming(), clinicId, inviteId)
+          && (
+            (isClinicAdmin(clinicId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'role', 'updatedAt'])) ||
+            (isVerifiedUser()
+              && existing().active == true
+              && existing().email.lower() == request.auth.token.email.lower()
+              && incoming().active == false
+              && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt']))
+          )
+          && incoming().id == existing().id
+          && incoming().clinicId == existing().clinicId
+          && incoming().email == existing().email
+          && incoming().createdByUid == existing().createdByUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(clinicId) && isValidId(inviteId) && isClinicAdmin(clinicId);
+      }
+
+      match /patients/{patientId} {
+        allow get: if isValidId(clinicId) && isValidId(patientId) && isClinicMember(clinicId);
+        allow list: if isClinicMember(clinicId) && existing().clinicId == clinicId;
+        allow create: if isValidId(clinicId)
+          && isValidId(patientId)
+          && isClinicClinician(clinicId)
+          && isValidPatient(incoming(), clinicId, patientId)
+          && incoming().createdByUid == request.auth.uid
+          && incoming().updatedByUid == request.auth.uid
+          && incoming().serverCreatedAt == request.time
+          && incoming().serverUpdatedAt == request.time;
+        allow update: if isValidId(clinicId)
+          && isValidId(patientId)
+          && isClinicMember(clinicId)
+          && isValidPatient(incoming(), clinicId, patientId)
+          && (
+            (isClinicClinician(clinicId) && incoming().diff(existing()).affectedKeys().hasOnly([
+              'patientCode', 'name', 'relation', 'guardianName', 'age',
+              'area', 'phone', 'complaint', 'visits', 'updatedAtMs',
+              'version', 'updatedByUid', 'serverUpdatedAt'
+            ])) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'visits', 'updatedAtMs', 'version', 'updatedByUid', 'serverUpdatedAt'
+            ])
+          )
+          && incoming().id == existing().id
+          && incoming().clinicId == existing().clinicId
+          && incoming().createdAt == existing().createdAt
+          && incoming().createdByUid == existing().createdByUid
+          && incoming().serverCreatedAt == existing().serverCreatedAt
+          && incoming().updatedByUid == request.auth.uid
+          && incoming().serverUpdatedAt == request.time;
+        allow delete: if isValidId(clinicId) && isValidId(patientId) && isClinicClinician(clinicId);
+      }
+
+      match /stock/{stockId} {
+        allow get: if isValidId(clinicId) && isValidId(stockId) && isClinicMember(clinicId);
+        allow list: if isClinicMember(clinicId) && existing().clinicId == clinicId;
+        allow create: if isValidId(clinicId)
+          && isValidId(stockId)
+          && isClinicMember(clinicId)
+          && isValidStockItem(incoming(), clinicId, stockId)
+          && incoming().updatedByUid == request.auth.uid
+          && incoming().serverCreatedAt == request.time
+          && incoming().serverUpdatedAt == request.time;
+        allow update: if isValidId(clinicId)
+          && isValidId(stockId)
+          && isClinicMember(clinicId)
+          && isValidStockItem(incoming(), clinicId, stockId)
+          && (
+            (isClinicClinician(clinicId) && incoming().diff(existing()).affectedKeys().hasOnly([
+              'remedy', 'potency', 'quantity', 'minThreshold', 'unit',
+              'price', 'lastUpdated', 'updatedAtMs', 'version',
+              'updatedByUid', 'serverUpdatedAt'
+            ])) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly([
+              'quantity', 'lastUpdated', 'updatedAtMs', 'version',
+              'updatedByUid', 'serverUpdatedAt'
+            ]))
+          )
+          && incoming().id == existing().id
+          && incoming().clinicId == existing().clinicId
+          && incoming().serverCreatedAt == existing().serverCreatedAt
+          && incoming().updatedByUid == request.auth.uid
+          && incoming().serverUpdatedAt == request.time;
+        allow delete: if isValidId(clinicId) && isValidId(stockId) && isClinicClinician(clinicId);
+      }
+
+      match /sales/{saleId} {
+        allow get: if isValidId(clinicId) && isValidId(saleId) && isClinicMember(clinicId);
+        allow list: if isClinicMember(clinicId) && existing().clinicId == clinicId;
+        allow create: if isValidId(clinicId)
+          && isValidId(saleId)
+          && isClinicMember(clinicId)
+          && isValidSaleReceipt(incoming(), clinicId, saleId)
+          && incoming().createdByUid == request.auth.uid
+          && incoming().serverCreatedAt == request.time
+          && incoming().serverUpdatedAt == request.time;
+        allow update: if isValidId(clinicId)
+          && isValidId(saleId)
+          && isClinicClinician(clinicId)
+          && isValidSaleReceipt(incoming(), clinicId, saleId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'items', 'subtotal', 'discount', 'total', 'note',
+            'updatedAtMs', 'serverUpdatedAt'
+          ])
+          && incoming().id == existing().id
+          && incoming().clinicId == existing().clinicId
+          && incoming().receiptNumber == existing().receiptNumber
+          && incoming().createdAt == existing().createdAt
+          && incoming().createdByUid == existing().createdByUid
+          && incoming().serverCreatedAt == existing().serverCreatedAt
+          && incoming().serverUpdatedAt == request.time;
+        allow delete: if isValidId(clinicId) && isValidId(saleId) && isClinicClinician(clinicId);
+      }
+
+      match /purchases/{purchaseId} {
+        allow get: if isValidId(clinicId) && isValidId(purchaseId) && isClinicMember(clinicId);
+        allow list: if isClinicMember(clinicId) && existing().clinicId == clinicId;
+        allow create: if isValidId(clinicId)
+          && isValidId(purchaseId)
+          && isClinicMember(clinicId)
+          && isValidPurchase(incoming(), clinicId, purchaseId)
+          && incoming().createdByUid == request.auth.uid
+          && incoming().serverCreatedAt == request.time
+          && incoming().serverUpdatedAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(clinicId) && isValidId(purchaseId) && isClinicAdmin(clinicId);
+      }
+
+      match /syncOps/{opId} {
+        allow get: if isValidId(clinicId) && isValidId(opId) && isClinicMember(clinicId);
+        allow list: if isClinicMember(clinicId) && existing().clinicId == clinicId;
+        allow create: if isValidId(clinicId)
+          && isValidId(opId)
+          && isClinicMember(clinicId)
+          && isValidSyncOp(incoming(), clinicId, opId)
+          && incoming().serverCreatedAt == request.time;
+        allow update, delete: if false;
+      }
+    }
+  }
+}

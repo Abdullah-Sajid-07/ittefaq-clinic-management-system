@@ -1,4 +1,6 @@
 import React, { useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { ChevronDown, Minus, Plus, X } from 'lucide-react';
 import { COMMON_POTENCIES } from '../data/seedData';
 import {
   Patient,
@@ -19,6 +21,7 @@ import {
   splitLooseRemediesByGroup,
   toTitleCaseInput,
 } from '../utils/format';
+import { ModalSheet } from './MotionPrimitives';
 
 const LOOSE_1_DOSAGE_SHORTCUTS = ['5 drops 3 times', '10 drops 3 times'];
 const LOOSE_2_DOSAGE_SHORTCUTS = ['1 tab 3 times', '3 tab 3 times'];
@@ -30,34 +33,21 @@ interface ModalShellProps {
 }
 
 const ModalShell: React.FC<ModalShellProps> = ({ title, onClose, children }) => (
-  <div
-    className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-on-surface/40 backdrop-blur-[2px] p-0 sm:p-4"
-    onClick={onClose}
-    role="dialog"
-    aria-modal="true"
-    aria-label={title}
-  >
-    <div
-      className="w-full max-w-md bg-surface rounded-t-xl sm:rounded-xl border border-outline-variant shadow-dock max-h-[90vh] overflow-y-auto animate-card"
-      onClick={(e) => e.stopPropagation()}
-    >
-      <div className="w-10 h-1.5 bg-surface-container-high rounded-full mx-auto mt-3 sm:hidden" />
-      <header className="px-5 pt-4 pb-3 border-b border-outline-variant flex items-center justify-between gap-3">
-        <h2 className="font-headline text-title-lg text-primary">{title}</h2>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close modal"
-          className="min-h-11 min-w-11 -mr-2 rounded-full flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low transition-colors cursor-pointer"
-        >
-          <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-            close
-          </span>
-        </button>
-      </header>
-      <div className="p-5">{children}</div>
-    </div>
-  </div>
+  <ModalSheet ariaLabel={title} onClose={onClose}>
+    <div className="w-10 h-1.5 bg-surface-container-high rounded-full mx-auto mt-3 sm:hidden" />
+    <header className="px-5 pt-4 pb-3 border-b border-outline-variant flex items-center justify-between gap-3">
+      <h2 className="font-headline text-title-lg text-primary">{title}</h2>
+      <button
+        type="button"
+        onClick={onClose}
+        aria-label="Close modal"
+        className="min-h-11 min-w-11 -mr-2 rounded-full flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low transition-colors cursor-pointer"
+      >
+        <X className="w-5 h-5" aria-hidden="true" />
+      </button>
+    </header>
+    <div className="p-5">{children}</div>
+  </ModalSheet>
 );
 
 /* ── Patient Form Modal (Add / Edit) ───────────────────────────── */
@@ -168,22 +158,28 @@ export const PatientFormModal: React.FC<PatientFormModalProps> = ({
           />
         </div>
 
-        <div className="grid grid-cols-[100px_1fr] gap-3">
+        <div className="grid grid-cols-[112px_1fr] gap-3">
           <div className="flex flex-col gap-1">
             <label htmlFor="pat-rel" className="font-label text-label-md text-on-surface">
               Relation
             </label>
-            <select
-              id="pat-rel"
-              value={relation}
-              onChange={(e) => setRelation(e.target.value as RelationPrefix)}
-              className="w-full min-h-12 px-3 bg-surface-container-lowest border border-outline-variant rounded-md font-body text-body-md text-on-surface focus:border-primary focus:outline-none"
-            >
-              <option value="S/O">S/O</option>
-              <option value="D/O">D/O</option>
-              <option value="W/O">W/O</option>
-              <option value="C/O">C/O</option>
-            </select>
+            <div className="relative">
+              <select
+                id="pat-rel"
+                value={relation}
+                onChange={(e) => setRelation(e.target.value as RelationPrefix)}
+                className="w-full min-h-12 pl-4 pr-11 appearance-none bg-surface-container-lowest border border-outline-variant rounded-md font-body text-body-md text-on-surface focus:border-primary focus:outline-none cursor-pointer"
+              >
+                <option value="S/O">S/O</option>
+                <option value="D/O">D/O</option>
+                <option value="W/O">W/O</option>
+                <option value="C/O">C/O</option>
+              </select>
+              <ChevronDown
+                className="w-[18px] h-[18px] text-[#233329] pointer-events-none absolute right-4 top-1/2 -translate-y-1/2"
+                aria-hidden="true"
+              />
+            </div>
           </div>
 
           <div className="flex flex-col gap-1">
@@ -230,7 +226,7 @@ export const PatientFormModal: React.FC<PatientFormModalProps> = ({
               type="text"
               value={area}
               onChange={(e) => setArea(toTitleCaseInput(e.target.value))}
-              placeholder="Neighborhood or town"
+              placeholder="Neighbourhood or town"
               className="w-full min-h-12 px-4 bg-surface-container-lowest border border-outline-variant rounded-md font-body text-body-md text-on-surface focus:border-primary focus:outline-none"
             />
           </div>
@@ -294,12 +290,13 @@ export const PatientFormModal: React.FC<PatientFormModalProps> = ({
         </div>
 
         <div className="flex flex-col gap-2 pt-1">
-          <button
+          <motion.button
             type="submit"
+            whileTap={{ scale: 0.97 }}
             className="w-full min-h-12 rounded-full bg-primary text-on-primary font-label text-label-lg hover:bg-on-primary-container transition-colors cursor-pointer"
           >
             {initialPatient ? 'Save changes' : 'Create patient record'}
-          </button>
+          </motion.button>
 
           {initialPatient && onDelete && (
             <div className="pt-1">
@@ -690,8 +687,10 @@ export const VisitEditModal: React.FC<VisitEditModalProps> = ({
           <span className="font-label text-label-md text-on-surface">
             Syrup / tablets from stock
           </span>
+          <AnimatePresence initial={false}>
           {stockItems.length > 0 && (
-            <ul className="flex flex-col gap-2">
+            <ul className="flex flex-col gap-2 overflow-hidden">
+              <AnimatePresence initial={false}>
               {stockItems.map((row) => {
                 const currentQty = parseStockQuantity(row.quantity);
                 const maxAllowed = getMaxAllowedQty(row.stockItemId);
@@ -702,10 +701,16 @@ export const VisitEditModal: React.FC<VisitEditModalProps> = ({
                   : undefined;
 
                 return (
-                <li
+                <motion.li
                   key={row.id}
-                  className="px-3 py-2.5 rounded-md bg-surface-container-low/60 border border-outline-variant flex flex-col gap-2"
+                  layout
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                  className="overflow-hidden"
                 >
+                  <div className="px-3 py-2.5 rounded-md bg-surface-container-low/60 border border-outline-variant flex flex-col gap-2">
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0 flex-1">
                       <p className="font-body text-body-md font-semibold text-primary truncate">
@@ -721,40 +726,37 @@ export const VisitEditModal: React.FC<VisitEditModalProps> = ({
                       </p>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
-                      <button
+                      <motion.button
                         type="button"
                         onClick={() => handleUpdateStockQty(row.id, -1)}
                         aria-label={`Decrease quantity for ${row.name}`}
+                        whileTap={{ scale: 0.92 }}
                         className="min-h-8 min-w-8 rounded-full bg-surface-container-lowest border border-outline-variant flex items-center justify-center text-on-surface cursor-pointer"
                       >
-                        <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
-                          remove
-                        </span>
-                      </button>
+                        <Minus className="w-4 h-4" aria-hidden="true" />
+                      </motion.button>
                       <span className="min-w-6 text-center font-body text-label-md tabular-nums">
                         {currentQty}
                       </span>
-                      <button
+                      <motion.button
                         type="button"
                         onClick={() => handleUpdateStockQty(row.id, 1)}
                         disabled={atStockLimit}
                         aria-label={`Increase quantity for ${row.name}`}
+                        whileTap={{ scale: 0.92 }}
                         className="min-h-8 min-w-8 rounded-full bg-primary text-on-primary flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                       >
-                        <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
-                          add
-                        </span>
-                      </button>
-                      <button
+                        <Plus className="w-4 h-4" aria-hidden="true" />
+                      </motion.button>
+                      <motion.button
                         type="button"
                         onClick={() => handleRemoveStock(row.id)}
                         aria-label={`Remove ${row.name}`}
+                        whileTap={{ scale: 0.9 }}
                         className="min-h-8 min-w-8 rounded-full flex items-center justify-center text-outline hover:text-error cursor-pointer"
                       >
-                        <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
-                          close
-                        </span>
-                      </button>
+                        <X className="w-4 h-4" aria-hidden="true" />
+                      </motion.button>
                     </div>
                   </div>
                   <input
@@ -767,29 +769,38 @@ export const VisitEditModal: React.FC<VisitEditModalProps> = ({
                     aria-label={`Dosage for ${row.name}`}
                     className="w-full min-h-9 px-3 bg-surface-container-lowest border border-outline-variant rounded-sm font-body text-label-sm text-on-surface placeholder:text-outline focus:border-primary focus:outline-none"
                   />
-                </li>
+                  </div>
+                </motion.li>
                 );
               })}
+              </AnimatePresence>
             </ul>
           )}
+          </AnimatePresence>
           {stock.length > 0 && (
-            <select
-              value={pickerValue}
-              onChange={(e) => handleAddStock(e.target.value)}
-              aria-label="Add stock item to visit"
-              className="w-full min-h-11 px-3 bg-surface-container-lowest border border-outline-variant rounded-md font-body text-label-md text-on-surface focus:border-primary focus:outline-none"
-            >
-              <option value="">+ Add syrup or tablet from stock...</option>
-              {stock.map((s) => (
-                <option
-                  key={s.id}
-                  value={s.id}
-                  disabled={s.quantity <= 0 && !originalStockQty.has(s.id)}
-                >
-                  {s.remedy} ({s.potency}) · {s.quantity > 0 ? `${s.quantity} left` : 'Out of stock'}
-                </option>
-              ))}
-            </select>
+            <div className="relative">
+              <select
+                value={pickerValue}
+                onChange={(e) => handleAddStock(e.target.value)}
+                aria-label="Add stock item to visit"
+                className="w-full min-h-11 pl-3 pr-11 appearance-none bg-surface-container-lowest border border-outline-variant rounded-md font-body text-label-md text-on-surface focus:border-primary focus:outline-none cursor-pointer"
+              >
+                <option value="">+ Add syrup or tablet from stock...</option>
+                {stock.map((s) => (
+                  <option
+                    key={s.id}
+                    value={s.id}
+                    disabled={s.quantity <= 0 && !originalStockQty.has(s.id)}
+                  >
+                    {s.remedy} ({s.potency}) · {s.quantity > 0 ? `${s.quantity} left` : 'Out of stock'}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown
+                className="w-[18px] h-[18px] text-[#233329] pointer-events-none absolute right-4 top-1/2 -translate-y-1/2"
+                aria-hidden="true"
+              />
+            </div>
           )}
         </div>
 
@@ -830,12 +841,13 @@ export const VisitEditModal: React.FC<VisitEditModalProps> = ({
         </div>
 
         <div className="flex flex-col gap-2 pt-1">
-          <button
+          <motion.button
             type="submit"
+            whileTap={{ scale: 0.97 }}
             className="w-full min-h-12 rounded-full bg-primary text-on-primary font-label text-label-lg hover:bg-on-primary-container transition-colors cursor-pointer"
           >
             Save changes
-          </button>
+          </motion.button>
 
           {!confirmDelete ? (
             <button
@@ -1028,18 +1040,24 @@ export const StockFormModal: React.FC<StockFormModalProps> = ({
             <label htmlFor="stk-unit" className="font-label text-label-md text-on-surface">
               Format
             </label>
-            <select
-              id="stk-unit"
-              value={unit}
-              onChange={(e) => setUnit(e.target.value as StockUnit)}
-              className="w-full min-h-12 px-3 bg-surface-container-lowest border border-outline-variant rounded-md font-body text-body-md text-on-surface focus:border-primary focus:outline-none"
-            >
-              {STOCK_UNITS.map((u) => (
-                <option key={u} value={u}>
-                  {u}
-                </option>
-              ))}
-            </select>
+            <div className="relative">
+              <select
+                id="stk-unit"
+                value={unit}
+                onChange={(e) => setUnit(e.target.value as StockUnit)}
+                className="w-full min-h-12 pl-3 pr-11 appearance-none bg-surface-container-lowest border border-outline-variant rounded-md font-body text-body-md text-on-surface focus:border-primary focus:outline-none cursor-pointer"
+              >
+                {STOCK_UNITS.map((u) => (
+                  <option key={u} value={u}>
+                    {u}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown
+                className="w-[18px] h-[18px] text-[#233329] pointer-events-none absolute right-4 top-1/2 -translate-y-1/2"
+                aria-hidden="true"
+              />
+            </div>
           </div>
           <div className="flex flex-col gap-1">
             <label htmlFor="stk-price" className="font-label text-label-md text-on-surface">
@@ -1058,12 +1076,13 @@ export const StockFormModal: React.FC<StockFormModalProps> = ({
         </div>
 
         <div className="flex flex-col gap-2 pt-1">
-          <button
+          <motion.button
             type="submit"
+            whileTap={{ scale: 0.97 }}
             className="w-full min-h-12 rounded-full bg-primary text-on-primary font-label text-label-lg hover:bg-on-primary-container transition-colors cursor-pointer"
           >
             {initialItem ? 'Save changes' : 'Add to stock'}
-          </button>
+          </motion.button>
 
           {initialItem && onDelete && (
             <>

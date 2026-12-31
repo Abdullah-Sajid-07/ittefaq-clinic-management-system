@@ -1,24 +1,55 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged } from 'firebase/auth';
+import { AnimatePresence, motion, MotionConfig } from 'framer-motion';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { HeaderBotanicalWatermark } from './components/BotanicalGraphics';
 import { BottomDock } from './components/BottomDock';
 import {
   PatientFormModal,
   StockFormModal,
   VisitEditModal,
 } from './components/ClinicModals';
+import { VIEW_TRANSITION } from './components/MotionPrimitives';
 import { NewVisitView } from './components/NewVisitView';
 import { PatientDetailView } from './components/PatientDetailView';
 import { PatientsView } from './components/PatientsView';
 import { PosView } from './components/PosView';
+import { PurchaseModal } from './components/PurchaseModal';
+import { PwaSyncBar } from './components/PwaSyncBar';
 import { ReceiptModal } from './components/ReceiptModal';
+import { StockImportModal } from './components/StockImportModal';
 import { StoreStockView } from './components/StoreStockView';
-import { INITIAL_PATIENTS, INITIAL_STOCK } from './data/seedData';
+import { SyncCenterModal } from './components/SyncCenterModal';
+import {
+  ensureClinicMembership,
+  processSyncQueue,
+  pullClinicDataFromCloud,
+  signInWithGoogle,
+  signOutClinic,
+} from './services/cloudSync';
+import { auth } from './services/firebase';
+import {
+  DEFAULT_CLINIC_ID,
+  initAndLoadLocalDb,
+  saveConflictsStore,
+  saveMetaValue,
+  savePatientsStore,
+  savePurchasesStore,
+  saveSalesStore,
+  saveStockStore,
+  saveSyncQueueStore,
+} from './services/localDb';
 import {
   ActiveTab,
+  CachedAuthProfile,
+  ClinicBackupPayload,
   ClinicRoute,
+  ConflictLogItem,
   Patient,
+  PurchaseRecord,
   SaleItem,
   SaleReceipt,
   StockItem,
+  SyncQueueItem,
   VisitRecord,
 } from './types/clinic';
 import {
@@ -35,35 +66,69 @@ import {
   sortVisitsNewestFirst,
   splitLooseRemediesByGroup,
 } from './utils/format';
+import {
+  mergeImportedStockItems,
+  StockImportConflictMode,
+  StockImportDraft,
+} from './utils/stockImport';
+import {
+  buildDeterministicStockId,
+  deduplicateStockItems,
+  enqueueOrCoalesceSyncOp,
+  generateUuid,
+  mergeBackupRestore,
+  mergeProcessedSyncQueue,
+  normalizeStockKey,
+  reconcilePatients,
+  reconcilePurchases,
+  reconcileRemoteStockWithPendingDeltas,
+  reconcileSales,
+} from './utils/syncLogic';
 
-const PATIENTS_STORAGE_KEY = 'ittefaq_homeo_patients_v2';
-const STOCK_STORAGE_KEY = 'ittefaq_homeo_stock_v2';
-const SALES_STORAGE_KEY = 'ittefaq_homeo_sales_v1';
-
-function loadFromStorage<T>(key: string, fallback: T): T {
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return fallback;
-    const parsed = JSON.parse(raw) as T;
-    if (Array.isArray(parsed)) return parsed;
-    return fallback;
-  } catch {
-    return fallback;
+function collectReferencedStockIds(
+  patients: Patient[],
+  sales: SaleReceipt[],
+  purchases: PurchaseRecord[]
+): Set<string> {
+  const ids = new Set<string>();
+  for (const patient of patients) {
+    for (const visit of patient.visits) {
+      if (visit.remedies) {
+        for (const rem of visit.remedies) {
+          if (rem.stockItemId) ids.add(rem.stockItemId);
+        }
+      }
+    }
   }
+  for (const sale of sales) {
+    for (const item of sale.items) {
+      if (item.stockItemId) ids.add(item.stockItemId);
+    }
+  }
+  for (const purchase of purchases) {
+    if (purchase.stockItemId) ids.add(purchase.stockItemId);
+  }
+  return ids;
 }
 
 export default function App() {
-  const [patients, setPatients] = useState<Patient[]>(() =>
-    loadFromStorage(PATIENTS_STORAGE_KEY, INITIAL_PATIENTS)
-  );
-  const [stock, setStock] = useState<StockItem[]>(() =>
-    loadFromStorage(STOCK_STORAGE_KEY, INITIAL_STOCK)
-  );
-  const [sales, setSales] = useState<SaleReceipt[]>(() =>
-    loadFromStorage(SALES_STORAGE_KEY, [])
-  );
+  const [hydrated, setHydrated] = useState(false);
+  const [clinicId, setClinicId] = useState<string>(DEFAULT_CLINIC_ID);
+  const [patients, setPatients] = useState<Patient[]>([]);
+  const [stock, setStock] = useState<StockItem[]>([]);
+  const [sales, setSales] = useState<SaleReceipt[]>([]);
+  const [purchases, setPurchases] = useState<PurchaseRecord[]>([]);
+  const [syncQueue, setSyncQueue] = useState<SyncQueueItem[]>([]);
+  const [conflicts, setConflicts] = useState<ConflictLogItem[]>([]);
+  const [lastSyncedAtMs, setLastSyncedAtMs] = useState<number | null>(null);
+  const [authProfile, setAuthProfile] = useState<CachedAuthProfile | null>(null);
 
-  // Start cleanly on the Patients register with no preloaded demo patient
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [isSyncing, setIsSyncing] = useState(false);
+
+  // Navigation & POS handoff state
   const [route, setRoute] = useState<ClinicRoute>(() => ({ view: 'patients' }));
   const [lastSelectedPatientId, setLastSelectedPatientId] = useState<string>('');
   const [posPatientId, setPosPatientId] = useState<string>('');
@@ -81,13 +146,36 @@ export default function App() {
   const [stockModal, setStockModal] = useState<
     { mode: 'add' } | { mode: 'edit'; item: StockItem } | null
   >(null);
+  const [purchaseModalOpen, setPurchaseModalOpen] = useState(false);
+  const [stockImportModalOpen, setStockImportModalOpen] = useState(false);
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [viewingReceipt, setViewingReceipt] = useState<SaleReceipt | null>(null);
 
   // Subtle confirmation toast
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
-  const showToast = (message: string) => {
+  // Live refs for async sync loops so latest state is never stale
+  const patientsRef = useRef(patients);
+  const stockRef = useRef(stock);
+  const salesRef = useRef(sales);
+  const purchasesRef = useRef(purchases);
+  const syncQueueRef = useRef(syncQueue);
+  const authProfileRef = useRef(authProfile);
+  const clinicIdRef = useRef(clinicId);
+  const syncDebounceRef = useRef<number | null>(null);
+  const syncingLockRef = useRef(false);
+  const resyncPendingRef = useRef(false);
+
+  patientsRef.current = patients;
+  stockRef.current = stock;
+  salesRef.current = sales;
+  purchasesRef.current = purchases;
+  syncQueueRef.current = syncQueue;
+  authProfileRef.current = authProfile;
+  clinicIdRef.current = clinicId;
+
+  const showToast = useCallback((message: string) => {
     setToast(message);
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
@@ -95,40 +183,786 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => {
       setToast(null);
       toastTimerRef.current = null;
-    }, 2600);
-  };
+    }, 2800);
+  }, []);
+
+  // Hydrate clinic state from IndexedDB (including automatic one-time migration from legacy localStorage)
+  useEffect(() => {
+    let active = true;
+    initAndLoadLocalDb()
+      .then((state) => {
+        if (!active) return;
+        const referencedIds = collectReferencedStockIds(
+          state.patients,
+          state.sales,
+          state.purchases
+        );
+        const pendingStockIds = new Set(
+          state.syncQueue
+            .filter((q) => q.entityType === 'stock' && q.status !== 'synced')
+            .map((q) => q.entityId)
+        );
+        const deduped = deduplicateStockItems(state.stock, {
+          referencedIds,
+          pendingStockIds,
+        });
+
+        let initialQueue = state.syncQueue;
+        if (deduped.removedIds.length > 0) {
+          const removedSet = new Set(deduped.removedIds);
+          const stockById = new Map(state.stock.map((s) => [s.id, s]));
+          const now = Date.now();
+          initialQueue = initialQueue.filter(
+            (q) =>
+              !(
+                q.entityType === 'stock' &&
+                q.action === 'upsert' &&
+                q.status !== 'synced' &&
+                removedSet.has(q.entityId)
+              )
+          );
+          for (const dupId of deduped.removedIds) {
+            const dupItem = stockById.get(dupId);
+            if (dupItem?.syncStatus !== 'synced') continue;
+            const alreadyDeleting = initialQueue.some(
+              (q) =>
+                q.entityType === 'stock' &&
+                q.entityId === dupId &&
+                q.action === 'delete' &&
+                q.status !== 'synced'
+            );
+            if (!alreadyDeleting) {
+              initialQueue = enqueueOrCoalesceSyncOp(initialQueue, {
+                id: generateUuid('op'),
+                clinicId: state.clinicId,
+                entityType: 'stock',
+                entityId: dupId,
+                action: 'delete',
+                summary: `Remove duplicate stock ${dupItem?.remedy ?? dupId}`,
+                payload: { stockItemId: dupId },
+                status: 'pending',
+                retryCount: 0,
+                createdAtMs: now,
+                updatedAtMs: now,
+              });
+            }
+          }
+          syncQueueRef.current = initialQueue;
+        }
+
+        setClinicId(state.clinicId);
+        setPatients(state.patients);
+        setStock(deduped.stock);
+        setSales(state.sales);
+        setPurchases(state.purchases);
+        setSyncQueue(initialQueue);
+        setConflicts(state.conflicts);
+        setLastSyncedAtMs(state.lastSyncedAtMs);
+        if (state.cachedAuth) {
+          setAuthProfile(state.cachedAuth);
+        }
+        setHydrated(true);
+      })
+      .catch((err) => {
+        console.error('Failed to open local clinic database:', err);
+        setHydrated(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Persist changes back to IndexedDB whenever state updates after hydration
+  useEffect(() => {
+    if (!hydrated) return;
+    void savePatientsStore(patients);
+  }, [hydrated, patients]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(PATIENTS_STORAGE_KEY, JSON.stringify(patients));
-    } catch {
-      // Ignore quota or storage restriction errors
-    }
-  }, [patients]);
+    if (!hydrated) return;
+    void saveStockStore(stock);
+  }, [hydrated, stock]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STOCK_STORAGE_KEY, JSON.stringify(stock));
-    } catch {
-      // Ignore quota or storage restriction errors
-    }
-  }, [stock]);
+    if (!hydrated) return;
+    void saveSalesStore(sales);
+  }, [hydrated, sales]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(SALES_STORAGE_KEY, JSON.stringify(sales));
-    } catch {
-      // Ignore quota or storage restriction errors
-    }
-  }, [sales]);
+    if (!hydrated) return;
+    void savePurchasesStore(purchases);
+  }, [hydrated, purchases]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    void saveSyncQueueStore(syncQueue);
+  }, [hydrated, syncQueue]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    void saveConflictsStore(conflicts);
+  }, [hydrated, conflicts]);
 
   useEffect(() => {
     return () => {
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
+      if (syncDebounceRef.current !== null) {
+        window.clearTimeout(syncDebounceRef.current);
+      }
     };
   }, []);
+
+  const applySyncedBadges = useCallback(
+    (queueAfterPush: SyncQueueItem[]) => {
+      const pendingByEntity = new Map<string, 'pending' | 'failed'>();
+      for (const op of queueAfterPush) {
+        if (op.status === 'synced') continue;
+        const key = `${op.entityType}:${op.entityId}`;
+        const prev = pendingByEntity.get(key);
+        if (op.status === 'failed' || prev === 'failed') {
+          pendingByEntity.set(key, 'failed');
+        } else {
+          pendingByEntity.set(key, 'pending');
+        }
+      }
+
+      setPatients((prev) =>
+        prev.map((p) => ({
+          ...p,
+          syncStatus: pendingByEntity.get(`patient:${p.id}`) ?? 'synced',
+        }))
+      );
+      setStock((prev) =>
+        prev.map((s) => ({
+          ...s,
+          syncStatus: pendingByEntity.get(`stock:${s.id}`) ?? 'synced',
+        }))
+      );
+      setSales((prev) =>
+        prev.map((s) => ({
+          ...s,
+          syncStatus: pendingByEntity.get(`sale:${s.id}`) ?? 'synced',
+        }))
+      );
+      setPurchases((prev) =>
+        prev.map((p) => ({
+          ...p,
+          syncStatus: pendingByEntity.get(`purchase:${p.id}`) ?? 'synced',
+        }))
+      );
+    },
+    []
+  );
+
+  const runFullSync = useCallback(
+    async (options?: { pullCloud?: boolean; silent?: boolean }) => {
+      const profile = authProfileRef.current;
+      const activeOnline =
+        typeof navigator !== 'undefined' ? navigator.onLine : isOnline;
+      if (!activeOnline || !profile?.authorized) {
+        return;
+      }
+
+      if (syncingLockRef.current) {
+        resyncPendingRef.current = true;
+        return;
+      }
+
+      syncingLockRef.current = true;
+      setIsSyncing(true);
+      let didTimeOut = false;
+      try {
+        // 1. Push any queued offline/local changes first (with batched stock upserts & live progress)
+        const pushResult = await processSyncQueue(
+          profile.clinicId,
+          profile.uid,
+          syncQueueRef.current,
+          {
+            onProgress: (processedSlice) => {
+              setSyncQueue((prev) => {
+                const next = mergeProcessedSyncQueue(prev, processedSlice);
+                syncQueueRef.current = next;
+                return next;
+              });
+            },
+          }
+        );
+
+        didTimeOut = pushResult.timedOut;
+        let mergedQueueAfterPush = mergeProcessedSyncQueue(
+          syncQueueRef.current,
+          pushResult.queue
+        );
+        syncQueueRef.current = mergedQueueAfterPush;
+        setSyncQueue(mergedQueueAfterPush);
+        applySyncedBadges(mergedQueueAfterPush);
+
+        if (pushResult.timedOut) {
+          if (!options?.silent) {
+            showToast(
+              pushResult.syncedCount > 0
+                ? `Synced ${pushResult.syncedCount}, paused on slow internet · Tap Sync now`
+                : 'Connection timed out · Tap Sync now to retry'
+            );
+          }
+          return;
+        }
+
+        // 2. Pull cloud data and merge safely with any remaining un-synced local edits/deltas
+        if (options?.pullCloud !== false) {
+          const remote = await pullClinicDataFromCloud(profile.clinicId);
+
+          // Queue any purely local records that have never been queued (e.g., created before signing in)
+          const remotePatientIds = new Set(remote.patients.map((p) => p.id));
+          const remoteStockIds = new Set(remote.stock.map((s) => s.id));
+          const remoteSaleIds = new Set(remote.sales.map((s) => s.id));
+          const remotePurchaseIds = new Set(remote.purchases.map((p) => p.id));
+          let updatedQueue = mergedQueueAfterPush;
+          let addedBootstrapOps = false;
+
+          for (const localPat of patientsRef.current) {
+            if (
+              !remotePatientIds.has(localPat.id) &&
+              localPat.syncStatus !== 'synced'
+            ) {
+              const hasQueued = updatedQueue.some(
+                (q) =>
+                  q.entityType === 'patient' &&
+                  q.entityId === localPat.id &&
+                  q.status !== 'synced'
+              );
+              if (!hasQueued) {
+                addedBootstrapOps = true;
+                updatedQueue = enqueueOrCoalesceSyncOp(updatedQueue, {
+                  id: generateUuid('op'),
+                  clinicId: profile.clinicId,
+                  entityType: 'patient',
+                  entityId: localPat.id,
+                  action: 'upsert',
+                  summary: `Sync patient ${localPat.name}`,
+                  payload: { patient: localPat },
+                  status: 'pending',
+                  retryCount: 0,
+                  createdAtMs: Date.now(),
+                  updatedAtMs: Date.now(),
+                });
+              }
+            }
+          }
+
+          const remoteStockKeys = new Set(
+            remote.stock.map((s) => normalizeStockKey(s.remedy, s.potency))
+          );
+
+          for (const localStk of stockRef.current) {
+            const localKey = normalizeStockKey(localStk.remedy, localStk.potency);
+            if (
+              !remoteStockIds.has(localStk.id) &&
+              !remoteStockKeys.has(localKey) &&
+              localStk.syncStatus !== 'synced'
+            ) {
+              const hasQueued = updatedQueue.some(
+                (q) =>
+                  q.entityType === 'stock' &&
+                  q.entityId === localStk.id &&
+                  q.status !== 'synced'
+              );
+              if (!hasQueued) {
+                addedBootstrapOps = true;
+                updatedQueue = enqueueOrCoalesceSyncOp(updatedQueue, {
+                  id: generateUuid('op'),
+                  clinicId: profile.clinicId,
+                  entityType: 'stock',
+                  entityId: localStk.id,
+                  action: 'upsert',
+                  summary: `Sync stock ${localStk.remedy}`,
+                  payload: { item: localStk },
+                  status: 'pending',
+                  retryCount: 0,
+                  createdAtMs: Date.now(),
+                  updatedAtMs: Date.now(),
+                });
+              }
+            }
+          }
+
+          for (const localSale of salesRef.current) {
+            if (
+              !remoteSaleIds.has(localSale.id) &&
+              localSale.syncStatus !== 'synced'
+            ) {
+              const hasQueued = updatedQueue.some(
+                (q) =>
+                  q.entityType === 'sale' &&
+                  q.entityId === localSale.id &&
+                  q.status !== 'synced'
+              );
+              if (!hasQueued) {
+                addedBootstrapOps = true;
+                updatedQueue = enqueueOrCoalesceSyncOp(updatedQueue, {
+                  id: generateUuid('op'),
+                  clinicId: profile.clinicId,
+                  entityType: 'sale',
+                  entityId: localSale.id,
+                  action: 'sale_checkout',
+                  summary: `Sync sale ${localSale.receiptNumber}`,
+                  payload: { receipt: localSale },
+                  status: 'pending',
+                  retryCount: 0,
+                  createdAtMs: Date.now(),
+                  updatedAtMs: Date.now(),
+                });
+              }
+            }
+          }
+
+          for (const localPur of purchasesRef.current) {
+            if (
+              !remotePurchaseIds.has(localPur.id) &&
+              localPur.syncStatus !== 'synced'
+            ) {
+              const hasQueued = updatedQueue.some(
+                (q) =>
+                  q.entityType === 'purchase' &&
+                  q.entityId === localPur.id &&
+                  q.status !== 'synced'
+              );
+              if (!hasQueued) {
+                addedBootstrapOps = true;
+                updatedQueue = enqueueOrCoalesceSyncOp(updatedQueue, {
+                  id: generateUuid('op'),
+                  clinicId: profile.clinicId,
+                  entityType: 'purchase',
+                  entityId: localPur.id,
+                  action: 'purchase_restock',
+                  summary: `Sync purchase ${localPur.remedy}`,
+                  payload: { purchase: localPur },
+                  status: 'pending',
+                  retryCount: 0,
+                  createdAtMs: Date.now(),
+                  updatedAtMs: Date.now(),
+                });
+              }
+            }
+          }
+
+          if (addedBootstrapOps) {
+            const secondPush = await processSyncQueue(
+              profile.clinicId,
+              profile.uid,
+              updatedQueue,
+              {
+                onProgress: (processedSlice) => {
+                  setSyncQueue((prev) => {
+                    const next = mergeProcessedSyncQueue(prev, processedSlice);
+                    syncQueueRef.current = next;
+                    return next;
+                  });
+                },
+              }
+            );
+            updatedQueue = mergeProcessedSyncQueue(
+              syncQueueRef.current,
+              secondPush.queue
+            );
+            syncQueueRef.current = updatedQueue;
+            setSyncQueue(updatedQueue);
+            applySyncedBadges(updatedQueue);
+          }
+
+          const patMerge = reconcilePatients(
+            remote.patients,
+            patientsRef.current,
+            updatedQueue
+          );
+          const stkMerge = reconcileRemoteStockWithPendingDeltas(
+            remote.stock,
+            stockRef.current,
+            updatedQueue
+          );
+          const mergedSales = reconcileSales(
+            remote.sales,
+            salesRef.current,
+            updatedQueue
+          );
+          const mergedPurchases = reconcilePurchases(
+            remote.purchases,
+            purchasesRef.current,
+            updatedQueue
+          );
+
+          // Automatically merge duplicate stock items (e.g., imported separately on two devices before syncing)
+          const referencedIds = collectReferencedStockIds(
+            patMerge.patients,
+            mergedSales,
+            mergedPurchases
+          );
+          const pendingStockIds = new Set(
+            updatedQueue
+              .filter((q) => q.entityType === 'stock' && q.status !== 'synced')
+              .map((q) => q.entityId)
+          );
+          const dedupedStock = deduplicateStockItems(stkMerge.stock, {
+            referencedIds,
+            pendingStockIds,
+          });
+
+          if (dedupedStock.removedIds.length > 0) {
+            const removedSet = new Set(dedupedStock.removedIds);
+            const now = Date.now();
+            const preDedupeById = new Map(stkMerge.stock.map((s) => [s.id, s]));
+            let cleanupQueue = updatedQueue.filter(
+              (q) =>
+                !(
+                  q.entityType === 'stock' &&
+                  q.action === 'upsert' &&
+                  q.status !== 'synced' &&
+                  removedSet.has(q.entityId)
+                )
+            );
+            let addedCleanupDeletes = false;
+            for (const dupId of dedupedStock.removedIds) {
+              if (!remoteStockIds.has(dupId)) continue;
+              const alreadyDeleting = cleanupQueue.some(
+                (q) =>
+                  q.entityType === 'stock' &&
+                  q.entityId === dupId &&
+                  q.action === 'delete' &&
+                  q.status !== 'synced'
+              );
+              if (!alreadyDeleting) {
+                addedCleanupDeletes = true;
+                cleanupQueue = enqueueOrCoalesceSyncOp(cleanupQueue, {
+                  id: generateUuid('op'),
+                  clinicId: profile.clinicId,
+                  entityType: 'stock',
+                  entityId: dupId,
+                  action: 'delete',
+                  summary: `Remove duplicate stock ${preDedupeById.get(dupId)?.remedy ?? dupId}`,
+                  payload: { stockItemId: dupId },
+                  status: 'pending',
+                  retryCount: 0,
+                  createdAtMs: now,
+                  updatedAtMs: now,
+                });
+              }
+            }
+            updatedQueue = cleanupQueue;
+            syncQueueRef.current = cleanupQueue;
+            setSyncQueue(cleanupQueue);
+
+            if (addedCleanupDeletes) {
+              const cleanupPush = await processSyncQueue(
+                profile.clinicId,
+                profile.uid,
+                cleanupQueue,
+                {
+                  onProgress: (processedSlice) => {
+                    setSyncQueue((prev) => {
+                      const next = mergeProcessedSyncQueue(prev, processedSlice);
+                      syncQueueRef.current = next;
+                      return next;
+                    });
+                  },
+                }
+              );
+              updatedQueue = mergeProcessedSyncQueue(
+                syncQueueRef.current,
+                cleanupPush.queue
+              );
+              syncQueueRef.current = updatedQueue;
+              setSyncQueue(updatedQueue);
+              applySyncedBadges(updatedQueue);
+            }
+
+            showToast(
+              `Cleaned up ${dedupedStock.removedIds.length} duplicate stock item(s)`
+            );
+          }
+
+          setPatients(patMerge.patients);
+          setStock(dedupedStock.stock);
+          setSales(mergedSales);
+          setPurchases(mergedPurchases);
+
+          const newConflicts = [...patMerge.conflicts, ...stkMerge.conflicts];
+          if (newConflicts.length > 0) {
+            setConflicts((prev) => [...newConflicts, ...prev].slice(0, 50));
+          }
+        }
+
+        const nowMs = Date.now();
+        setLastSyncedAtMs(nowMs);
+        void saveMetaValue('lastSyncedAtMs', nowMs);
+
+        if (!options?.silent) {
+          if (pushResult.failedCount > 0) {
+            showToast(
+              `${pushResult.failedCount} sync item(s) failed · Local data kept`
+            );
+          } else if (pushResult.syncedCount > 0) {
+            showToast(`Synced ${pushResult.syncedCount} offline change(s)`);
+          } else {
+            showToast('Cloud data up to date');
+          }
+        }
+      } catch (err) {
+        console.error('Sync cycle failed safely (local data preserved):', err);
+        if (!options?.silent) {
+          showToast('Sync failed · Local data remains safe');
+        }
+      } finally {
+        syncingLockRef.current = false;
+        setIsSyncing(false);
+        const shouldFollowUp = resyncPendingRef.current;
+        resyncPendingRef.current = false;
+        if (
+          shouldFollowUp &&
+          !didTimeOut &&
+          typeof navigator !== 'undefined' &&
+          navigator.onLine &&
+          authProfileRef.current?.authorized &&
+          syncQueueRef.current.some((q) => q.status === 'pending')
+        ) {
+          window.setTimeout(() => {
+            void runFullSync({ pullCloud: false, silent: true });
+          }, 150);
+        }
+      }
+    },
+    [applySyncedBadges, isOnline, showToast]
+  );
+
+  // Enqueue helper that updates IndexedDB syncQueue and schedules auto-sync when online
+  const enqueueSyncOperation = useCallback(
+    (op: Omit<SyncQueueItem, 'id' | 'clinicId' | 'status' | 'retryCount' | 'createdAtMs' | 'updatedAtMs'>) => {
+      const now = Date.now();
+      const item: SyncQueueItem = {
+        ...op,
+        id: generateUuid('op'),
+        clinicId: clinicIdRef.current,
+        status: 'pending',
+        retryCount: 0,
+        createdAtMs: now,
+        updatedAtMs: now,
+      };
+      setSyncQueue((prev) => {
+        const next = enqueueOrCoalesceSyncOp(prev, item);
+        syncQueueRef.current = next;
+        return next;
+      });
+
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.onLine &&
+        authProfileRef.current?.authorized
+      ) {
+        if (syncDebounceRef.current !== null) {
+          window.clearTimeout(syncDebounceRef.current);
+        }
+        syncDebounceRef.current = window.setTimeout(() => {
+          syncDebounceRef.current = null;
+          void runFullSync({ pullCloud: false, silent: true });
+        }, 450);
+      }
+    },
+    [runFullSync]
+  );
+
+  // Track connectivity & trigger automatic sync when internet returns or tab becomes active
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOnline(true);
+      showToast('Back online · Checking cloud sync');
+      void runFullSync({ pullCloud: true, silent: false });
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+      showToast('Offline mode · Changes saved on device');
+    };
+    const handleVisibility = () => {
+      if (
+        document.visibilityState === 'visible' &&
+        navigator.onLine &&
+        authProfileRef.current?.authorized
+      ) {
+        void runFullSync({ pullCloud: true, silent: true });
+      }
+    };
+    const handleOfflineReady = () => {
+      showToast('Ready for offline use');
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('ittefaq:offline-ready', handleOfflineReady);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('ittefaq:offline-ready', handleOfflineReady);
+    };
+  }, [runFullSync, showToast]);
+
+  // Auth listener: keep cached offline auth working when offline, verify & sync when online
+  useEffect(() => {
+    if (!hydrated) return;
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      if (!user) {
+        setAuthProfile(null);
+        void saveMetaValue('cachedAuthProfile', null);
+        return;
+      }
+
+      if (!navigator.onLine) {
+        // Offline restart: honor cached profile if uid matches
+        if (authProfileRef.current?.uid === user.uid) {
+          return;
+        }
+        const offlineProfile: CachedAuthProfile = {
+          uid: user.uid,
+          email: user.email ?? '',
+          displayName: user.displayName ?? user.email ?? 'Clinic User',
+          clinicId: DEFAULT_CLINIC_ID,
+          role: 'doctor',
+          authorized: false,
+          cachedAtMs: Date.now(),
+        };
+        setAuthProfile(offlineProfile);
+        return;
+      }
+
+      try {
+        const resolved = await ensureClinicMembership(user);
+        const profile: CachedAuthProfile = {
+          uid: resolved.uid,
+          email: resolved.email,
+          displayName: resolved.displayName,
+          clinicId: resolved.clinicId,
+          role: resolved.role,
+          authorized: resolved.authorized,
+          cachedAtMs: Date.now(),
+        };
+        setAuthProfile(profile);
+        setClinicId(resolved.clinicId);
+        await saveMetaValue('cachedAuthProfile', profile);
+        await saveMetaValue('activeClinicId', resolved.clinicId);
+        if (resolved.authorized) {
+          void runFullSync({ pullCloud: true, silent: true });
+        }
+      } catch (err) {
+        console.error('Membership resolution error:', err);
+      }
+    });
+    return unsub;
+  }, [hydrated, runFullSync]);
+
+  // Trigger startup sync once hydrated & authorized
+  useEffect(() => {
+    if (hydrated && isOnline && authProfile?.authorized) {
+      void runFullSync({ pullCloud: true, silent: true });
+    }
+  }, [hydrated]);
+
+  const handleSignIn = async (inviteCode?: string) => {
+    try {
+      const user = auth.currentUser ?? (await signInWithGoogle());
+      const resolved = await ensureClinicMembership(user, inviteCode);
+      const profile: CachedAuthProfile = {
+        uid: resolved.uid,
+        email: resolved.email,
+        displayName: resolved.displayName,
+        clinicId: resolved.clinicId,
+        role: resolved.role,
+        authorized: resolved.authorized,
+        cachedAtMs: Date.now(),
+      };
+      setAuthProfile(profile);
+      setClinicId(resolved.clinicId);
+      await saveMetaValue('cachedAuthProfile', profile);
+      await saveMetaValue('activeClinicId', resolved.clinicId);
+      if (resolved.authorized) {
+        showToast('Signed in · Syncing clinic records');
+        await runFullSync({ pullCloud: true, silent: false });
+      } else {
+        showToast('Signed in · Ask Admin to authorize this email');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Sign-in cancelled');
+    }
+  };
+
+  const handleSignOut = async () => {
+    await signOutClinic();
+    setAuthProfile(null);
+    await saveMetaValue('cachedAuthProfile', null);
+    showToast('Signed out · Local data kept on device');
+  };
+
+  const handleRetryFailed = () => {
+    setSyncQueue((prev) => {
+      const next = prev.map((q) =>
+        q.status === 'failed'
+          ? { ...q, status: 'pending' as const, lastError: undefined, updatedAtMs: Date.now() }
+          : q
+      );
+      syncQueueRef.current = next;
+      return next;
+    });
+    window.setTimeout(() => {
+      void runFullSync({ pullCloud: true, silent: false });
+    }, 50);
+  };
+
+  const handleRestoreBackup = (
+    payload: ClinicBackupPayload,
+    mode: 'merge' | 'replace'
+  ) => {
+    const merged = mergeBackupRestore(
+      { patients, stock, sales, purchases },
+      payload,
+      mode
+    );
+    setPatients(merged.patients);
+    setStock(merged.stock);
+    setSales(merged.sales);
+    setPurchases(merged.purchases);
+
+    for (const p of merged.patients) {
+      enqueueSyncOperation({
+        entityType: 'patient',
+        entityId: p.id,
+        action: 'upsert',
+        summary: `Restore patient ${p.name}`,
+        payload: { patient: p },
+      });
+    }
+    for (const s of merged.stock) {
+      enqueueSyncOperation({
+        entityType: 'stock',
+        entityId: s.id,
+        action: 'upsert',
+        summary: `Restore stock ${s.remedy}`,
+        payload: { item: s },
+      });
+    }
+    for (const sale of merged.sales) {
+      enqueueSyncOperation({
+        entityType: 'sale',
+        entityId: sale.id,
+        action: 'sale_checkout',
+        summary: `Restore sale ${sale.receiptNumber}`,
+        payload: { receipt: sale },
+      });
+    }
+    showToast(`Backup restored (${mode})`);
+  };
+
+  const canModifyClinicalRecords =
+    !authProfile?.authorized || authProfile.role !== 'staff';
 
   const lastSaleByPatient = useMemo(
     () => buildLastSaleByPatientMap(sales),
@@ -178,29 +1012,59 @@ export default function App() {
   };
 
   const handleSavePatient = (saved: Patient) => {
+    if (!canModifyClinicalRecords) {
+      showToast('Staff role cannot edit patient profiles');
+      return;
+    }
+    const enriched: Patient = {
+      ...saved,
+      updatedAtMs: Date.now(),
+      version: (saved.version ?? 0) + 1,
+      syncStatus: 'pending',
+    };
     setPatients((prev) => {
-      const exists = prev.some((p) => p.id === saved.id);
+      const exists = prev.some((p) => p.id === enriched.id);
       if (exists) {
-        return prev.map((p) => (p.id === saved.id ? saved : p));
+        return prev.map((p) => (p.id === enriched.id ? enriched : p));
       }
-      return [saved, ...prev];
+      return [enriched, ...prev];
     });
     const isEdit = patientModal?.mode === 'edit';
     const stayInPos = patientModal?.mode === 'add' && Boolean(patientModal.stayInPos);
+    enqueueSyncOperation({
+      entityType: 'patient',
+      entityId: enriched.id,
+      action: 'upsert',
+      summary: `${isEdit ? 'Update' : 'Add'} patient ${enriched.name}`,
+      payload: { patient: enriched },
+    });
+
     setPatientModal(null);
-    setLastSelectedPatientId(saved.id);
+    setLastSelectedPatientId(enriched.id);
     if (stayInPos) {
-      setPosPatientId(saved.id);
+      setPosPatientId(enriched.id);
       setRoute({ view: 'pos' });
     } else {
-      setRoute({ view: 'patient-detail', patientId: saved.id });
+      setRoute({ view: 'patient-detail', patientId: enriched.id });
     }
-    showToast(isEdit ? 'Patient updated' : `${saved.name} added`);
+    showToast(isEdit ? 'Patient updated' : `${enriched.name} added`);
   };
 
   const handleDeletePatient = (patientId: string) => {
+    if (!canModifyClinicalRecords) {
+      showToast('Staff role cannot delete patient records');
+      return;
+    }
+    const target = patients.find((p) => p.id === patientId);
     const remaining = patients.filter((p) => p.id !== patientId);
     setPatients(remaining);
+    enqueueSyncOperation({
+      entityType: 'patient',
+      entityId: patientId,
+      action: 'delete',
+      summary: `Delete patient ${target?.name ?? patientId}`,
+      payload: { patientId },
+    });
     setPatientModal(null);
     setLastSelectedPatientId(remaining[0]?.id ?? '');
     if (posPatientId === patientId) {
@@ -215,6 +1079,10 @@ export default function App() {
     visit: VisitRecord,
     goToPos: boolean
   ) => {
+    if (!canModifyClinicalRecords) {
+      showToast('Staff role cannot prescribe visits');
+      return;
+    }
     const targetPatient = patients.find((p) => p.id === patientId);
     if (!targetPatient) return;
 
@@ -223,13 +1091,26 @@ export default function App() {
       stockDeducted: !goToPos,
     };
 
+    const updatedPatient: Patient = {
+      ...targetPatient,
+      visits: sortVisitsNewestFirst([visitToSave, ...targetPatient.visits]),
+      updatedAtMs: Date.now(),
+      version: (targetPatient.version ?? 0) + 1,
+      syncStatus: 'pending',
+    };
+
     setPatients((prev) =>
-      prev.map((p) => {
-        if (p.id !== patientId) return p;
-        return { ...p, visits: sortVisitsNewestFirst([visitToSave, ...p.visits]) };
-      })
+      prev.map((p) => (p.id === patientId ? updatedPatient : p))
     );
     setLastSelectedPatientId(patientId);
+
+    enqueueSyncOperation({
+      entityType: 'patient',
+      entityId: updatedPatient.id,
+      action: 'upsert',
+      summary: `New visit for ${updatedPatient.name}`,
+      payload: { patient: updatedPatient },
+    });
 
     const prescribed = getVisitRemedies(visit);
     const stockItemsInVisit = prescribed.filter(
@@ -237,8 +1118,6 @@ export default function App() {
     );
 
     if (goToPos) {
-      // Hand off loose/self-prepared medicines, stock items, AND consultation fee to POS
-      // Stock items are deducted ONCE on checkout
       const cartItems = buildSaleItemsFromVisit(visitToSave, stock, {
         alreadyDeductedStock: false,
       });
@@ -251,7 +1130,6 @@ export default function App() {
       return;
     }
 
-    // Normal Save visit: deduct ONLY stock-sourced remedies immediately (never loose)
     if (stockItemsInVisit.length > 0) {
       const deductions = new Map<string, number>();
       for (const r of stockItemsInVisit) {
@@ -273,11 +1151,22 @@ export default function App() {
           const need = deductions.get(item.id);
           if (!need || item.quantity <= 0) return item;
           const actual = Math.min(need, item.quantity);
-          return {
+          const nextItem: StockItem = {
             ...item,
             quantity: item.quantity - actual,
             lastUpdated: today,
+            updatedAtMs: Date.now(),
+            version: (item.version ?? 0) + 1,
+            syncStatus: 'pending',
           };
+          enqueueSyncOperation({
+            entityType: 'stock',
+            entityId: item.id,
+            action: 'stock_delta',
+            summary: `Visit deduction ${item.remedy} (-${actual})`,
+            payload: { stockItemId: item.id, delta: -actual, snapshot: nextItem },
+          });
+          return nextItem;
         })
       );
       showToast(
@@ -294,7 +1183,6 @@ export default function App() {
   };
 
   const handleChargeVisit = (patientId: string, visit: VisitRecord) => {
-    // Only skip deduction if stock was actually deducted when the visit was saved
     const cartItems = buildSaleItemsFromVisit(visit, stock, {
       alreadyDeductedStock: visit.stockDeducted !== false,
     });
@@ -307,10 +1195,9 @@ export default function App() {
   };
 
   const handleUpdateVisit = (updatedVisit: VisitRecord) => {
-    if (!editingVisit) return;
+    if (!editingVisit || !canModifyClinicalRecords) return;
     const oldVisit = editingVisit.visit;
 
-    // 1. Compute stock quantity deltas (newQty - oldQty)
     const oldStockQty = new Map<string, number>();
     for (const rem of getVisitRemedies(oldVisit)) {
       if (rem.source === 'stock' && rem.stockItemId) {
@@ -322,7 +1209,10 @@ export default function App() {
     }
 
     const newStockQty = new Map<string, number>();
-    const newStockRemedyById = new Map<string, ReturnType<typeof getVisitRemedies>[number]>();
+    const newStockRemedyById = new Map<
+      string,
+      ReturnType<typeof getVisitRemedies>[number]
+    >();
     for (const rem of getVisitRemedies(updatedVisit)) {
       if (rem.source === 'stock' && rem.stockItemId) {
         newStockQty.set(
@@ -353,16 +1243,26 @@ export default function App() {
             (newStockQty.get(item.id) ?? 0) - (oldStockQty.get(item.id) ?? 0);
           if (delta === 0) return item;
           const nextQty = Math.max(0, item.quantity - delta);
-          return {
+          const nextItem: StockItem = {
             ...item,
             quantity: nextQty,
             lastUpdated: today,
+            updatedAtMs: Date.now(),
+            version: (item.version ?? 0) + 1,
+            syncStatus: 'pending',
           };
+          enqueueSyncOperation({
+            entityType: 'stock',
+            entityId: item.id,
+            action: 'stock_delta',
+            summary: `Visit edit ${item.remedy} (${-delta > 0 ? `+${-delta}` : -delta})`,
+            payload: { stockItemId: item.id, delta: -delta, snapshot: nextItem },
+          });
+          return nextItem;
         })
       );
     }
 
-    // 2. Sync linked POS receipt (if this visit has one) so qty & total price stay accurate
     const linkedReceipt =
       (oldVisit.receiptId
         ? sales.find((s) => s.id === oldVisit.receiptId)
@@ -390,17 +1290,12 @@ export default function App() {
 
       for (const line of linkedReceipt.items) {
         const cat = getSaleItemCategory(line);
-
         if (cat === 'stock' && line.stockItemId) {
           const targetQty = newStockQty.get(line.stockItemId);
           if (targetQty && targetQty > 0) {
-            nextItems.push({
-              ...line,
-              quantity: targetQty,
-            });
+            nextItems.push({ ...line, quantity: targetQty });
             handledStockIds.add(line.stockItemId);
           }
-          // If removed from visit, omit line from receipt
           continue;
         }
 
@@ -414,13 +1309,9 @@ export default function App() {
             targetGroup = 2;
           }
 
-          if (!targetGroup || handledLooseGroups.has(targetGroup)) {
-            continue;
-          }
+          if (!targetGroup || handledLooseGroups.has(targetGroup)) continue;
           const groupItems = updatedLooseByGroup[targetGroup];
-          if (groupItems.length === 0) {
-            continue;
-          }
+          if (groupItems.length === 0) continue;
 
           handledLooseGroups.add(targetGroup);
           if (groupItems.length === 1) {
@@ -445,11 +1336,9 @@ export default function App() {
           continue;
         }
 
-        // Preserve consultation fees & custom items unchanged
         nextItems.push(line);
       }
 
-      // Add any brand-new stock items added during edit
       for (const [stockId, qty] of Array.from(newStockQty.entries())) {
         if (handledStockIds.has(stockId) || qty <= 0) continue;
         const matchedStock = stock.find((s) => s.id === stockId);
@@ -465,7 +1354,6 @@ export default function App() {
         });
       }
 
-      // Add any loose medicine box newly added during edit (preserving 1 then 2 order)
       const newLooseLines: SaleItem[] = [];
       for (const groupNumber of [1, 2] as const) {
         if (handledLooseGroups.has(groupNumber)) continue;
@@ -508,18 +1396,18 @@ export default function App() {
       const nextTotal = Math.max(0, nextSubtotal - nextDiscount);
       updatedReceiptTotal = nextTotal;
 
+      const updatedReceipt: SaleReceipt = {
+        ...linkedReceipt,
+        items: nextItems,
+        subtotal: nextSubtotal,
+        discount: nextDiscount,
+        total: nextTotal,
+        updatedAtMs: Date.now(),
+        syncStatus: 'pending',
+      };
+
       setSales((prev) =>
-        prev.map((s) =>
-          s.id === linkedReceipt.id
-            ? {
-                ...s,
-                items: nextItems,
-                subtotal: nextSubtotal,
-                discount: nextDiscount,
-                total: nextTotal,
-              }
-            : s
-        )
+        prev.map((s) => (s.id === linkedReceipt.id ? updatedReceipt : s))
       );
 
       finalVisit = {
@@ -529,15 +1417,28 @@ export default function App() {
       };
     }
 
-    setPatients((prev) =>
-      prev.map((p) => {
-        if (p.id !== editingVisit.patientId) return p;
-        const updated = sortVisitsNewestFirst(
-          p.visits.map((v) => (v.id === finalVisit.id ? finalVisit : v))
-        );
-        return { ...p, visits: updated };
-      })
-    );
+    const targetPat = patients.find((p) => p.id === editingVisit.patientId);
+    if (targetPat) {
+      const nextPat: Patient = {
+        ...targetPat,
+        visits: sortVisitsNewestFirst(
+          targetPat.visits.map((v) => (v.id === finalVisit.id ? finalVisit : v))
+        ),
+        updatedAtMs: Date.now(),
+        version: (targetPat.version ?? 0) + 1,
+        syncStatus: 'pending',
+      };
+      setPatients((prev) =>
+        prev.map((p) => (p.id === nextPat.id ? nextPat : p))
+      );
+      enqueueSyncOperation({
+        entityType: 'patient',
+        entityId: nextPat.id,
+        action: 'upsert',
+        summary: `Update visit for ${nextPat.name}`,
+        payload: { patient: nextPat },
+      });
+    }
 
     setEditingVisit(null);
     if (updatedReceiptTotal !== undefined) {
@@ -552,7 +1453,7 @@ export default function App() {
   };
 
   const handleDeleteVisit = (visitId: string) => {
-    if (!editingVisit) return;
+    if (!editingVisit || !canModifyClinicalRecords) return;
     const targetVisit = editingVisit.visit;
     const hasLinkedReceipt =
       Boolean(targetVisit.receiptId) ||
@@ -560,7 +1461,6 @@ export default function App() {
         (s) => s.patientId === editingVisit.patientId && s.visitId === visitId
       );
 
-    // Restore stock only for unbilled visits whose stock was actually deducted
     let restoredAnyStock = false;
     if (!hasLinkedReceipt && targetVisit.stockDeducted !== false) {
       const restores = new Map<string, number>();
@@ -579,86 +1479,276 @@ export default function App() {
           prev.map((item) => {
             const addBack = restores.get(item.id);
             if (!addBack) return item;
-            return {
+            const nextItem: StockItem = {
               ...item,
               quantity: item.quantity + addBack,
               lastUpdated: today,
+              updatedAtMs: Date.now(),
+              version: (item.version ?? 0) + 1,
+              syncStatus: 'pending',
             };
+            enqueueSyncOperation({
+              entityType: 'stock',
+              entityId: item.id,
+              action: 'stock_delta',
+              summary: `Restore ${item.remedy} (+${addBack})`,
+              payload: { stockItemId: item.id, delta: addBack, snapshot: nextItem },
+            });
+            return nextItem;
           })
         );
       }
     }
 
-    setPatients((prev) =>
-      prev.map((p) => {
-        if (p.id !== editingVisit.patientId) return p;
-        return { ...p, visits: p.visits.filter((v) => v.id !== visitId) };
-      })
-    );
+    const targetPat = patients.find((p) => p.id === editingVisit.patientId);
+    if (targetPat) {
+      const nextPat: Patient = {
+        ...targetPat,
+        visits: targetPat.visits.filter((v) => v.id !== visitId),
+        updatedAtMs: Date.now(),
+        version: (targetPat.version ?? 0) + 1,
+        syncStatus: 'pending',
+      };
+      setPatients((prev) =>
+        prev.map((p) => (p.id === nextPat.id ? nextPat : p))
+      );
+      enqueueSyncOperation({
+        entityType: 'patient',
+        entityId: nextPat.id,
+        action: 'upsert',
+        summary: `Remove visit for ${nextPat.name}`,
+        payload: { patient: nextPat },
+      });
+    }
     setEditingVisit(null);
     showToast(restoredAnyStock ? 'Visit removed & stock restored' : 'Visit removed');
   };
 
   const handleAdjustStock = (id: string, delta: number) => {
+    const existing = stock.find((s) => s.id === id);
+    if (!existing) return;
+    const nextQty = Math.max(0, existing.quantity + delta);
+    const actualDelta = nextQty - existing.quantity;
+    if (actualDelta === 0) return;
+
+    const updatedItem: StockItem = {
+      ...existing,
+      quantity: nextQty,
+      lastUpdated: getTodayIso(),
+      updatedAtMs: Date.now(),
+      version: (existing.version ?? 0) + 1,
+      syncStatus: 'pending',
+    };
+
     setStock((prev) =>
-      prev.map((item) => {
-        if (item.id !== id) return item;
-        const nextQty = Math.max(0, item.quantity + delta);
-        return {
-          ...item,
-          quantity: nextQty,
-          lastUpdated: getTodayIso(),
-        };
-      })
+      prev.map((item) => (item.id === id ? updatedItem : item))
     );
+    enqueueSyncOperation({
+      entityType: 'stock',
+      entityId: id,
+      action: 'stock_delta',
+      summary: `Adjust ${existing.remedy} (${actualDelta > 0 ? `+${actualDelta}` : actualDelta})`,
+      payload: { stockItemId: id, delta: actualDelta, snapshot: updatedItem },
+    });
   };
 
   const handleSaveStockItem = (saved: StockItem) => {
-    setStock((prev) => {
-      const exists = prev.some((item) => item.id === saved.id);
-      if (exists) {
-        return prev.map((item) => (item.id === saved.id ? saved : item));
-      }
-      return [saved, ...prev];
-    });
     const isEdit = stockModal?.mode === 'edit';
+    const existingById = stock.find((item) => item.id === saved.id);
+    const savedKey = normalizeStockKey(saved.remedy, saved.potency);
+    const existing =
+      existingById ??
+      (!isEdit
+        ? stock.find(
+            (item) => normalizeStockKey(item.remedy, item.potency) === savedKey
+          )
+        : undefined);
+    const targetId =
+      existing?.id ??
+      (isEdit ? saved.id : buildDeterministicStockId(saved.remedy, saved.potency));
+    const enriched: StockItem = {
+      ...saved,
+      id: targetId,
+      updatedAtMs: Date.now(),
+      version: (existing?.version ?? 0) + 1,
+      syncStatus: 'pending',
+    };
+
+    setStock((prev) => {
+      if (existing) {
+        return prev.map((item) => (item.id === enriched.id ? enriched : item));
+      }
+      return [enriched, ...prev];
+    });
+
+    enqueueSyncOperation({
+      entityType: 'stock',
+      entityId: enriched.id,
+      action: 'upsert',
+      summary: `${existing ? 'Edit' : 'Add'} stock ${enriched.remedy}`,
+      payload: { item: enriched },
+    });
+
+    if (existing && enriched.quantity !== existing.quantity) {
+      const qtyDelta = enriched.quantity - existing.quantity;
+      enqueueSyncOperation({
+        entityType: 'stock',
+        entityId: enriched.id,
+        action: 'stock_delta',
+        summary: `Stock qty ${enriched.remedy} (${qtyDelta > 0 ? `+${qtyDelta}` : qtyDelta})`,
+        payload: { stockItemId: enriched.id, delta: qtyDelta, snapshot: enriched },
+      });
+    }
+
     setStockModal(null);
-    showToast(isEdit ? 'Stock item updated' : `${saved.remedy} added to stock`);
+    showToast(
+      isEdit || existing ? 'Stock item updated' : `${enriched.remedy} added to stock`
+    );
   };
 
   const handleDeleteStockItem = (itemId: string) => {
+    if (!canModifyClinicalRecords) {
+      showToast('Staff role cannot remove stock items');
+      return;
+    }
+    const existing = stock.find((s) => s.id === itemId);
     setStock((prev) => prev.filter((item) => item.id !== itemId));
+    enqueueSyncOperation({
+      entityType: 'stock',
+      entityId: itemId,
+      action: 'delete',
+      summary: `Remove stock ${existing?.remedy ?? itemId}`,
+      payload: { stockItemId: itemId },
+    });
     setStockModal(null);
     showToast('Stock item removed');
   };
 
-  const handleCompleteSale = (receipt: SaleReceipt) => {
-    setSales((prev) => [receipt, ...prev]);
+  const handleBulkImportStock = (
+    drafts: StockImportDraft[],
+    options: {
+      conflictMode: StockImportConflictMode;
+      defaultMinThreshold: number;
+    }
+  ) => {
+    const result = mergeImportedStockItems(stock, drafts, options);
+    setStock(result.nextStock);
+    if (result.changedItems.length > 0) {
+      const now = Date.now();
+      setSyncQueue((prev) => {
+        let next = prev;
+        for (const item of result.changedItems) {
+          next = enqueueOrCoalesceSyncOp(next, {
+            id: generateUuid('op'),
+            clinicId: clinicIdRef.current,
+            entityType: 'stock',
+            entityId: item.id,
+            action: 'upsert',
+            summary: `Import stock ${item.remedy} (${item.potency})`,
+            payload: { item },
+            status: 'pending',
+            retryCount: 0,
+            createdAtMs: now,
+            updatedAtMs: now,
+          });
+        }
+        syncQueueRef.current = next;
+        return next;
+      });
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.onLine &&
+        authProfileRef.current?.authorized
+      ) {
+        if (syncDebounceRef.current !== null) {
+          window.clearTimeout(syncDebounceRef.current);
+        }
+        syncDebounceRef.current = window.setTimeout(() => {
+          syncDebounceRef.current = null;
+          void runFullSync({ pullCloud: false, silent: true });
+        }, 450);
+      }
+    }
+    setStockImportModalOpen(false);
+    const parts: string[] = [];
+    if (result.addedCount > 0) parts.push(`${result.addedCount} added`);
+    if (result.updatedCount > 0) parts.push(`${result.updatedCount} updated`);
+    if (result.skippedCount > 0) parts.push(`${result.skippedCount} skipped`);
+    showToast(parts.length > 0 ? `Stock imported · ${parts.join(', ')}` : 'No changes to import');
+  };
 
-    // Link receipt back to its visit so the patient's medication history displays the exact amount paid
-    if (receipt.patientId && receipt.visitId) {
-      setPatients((prev) =>
-        prev.map((p) => {
-          if (p.id !== receipt.patientId) return p;
-          return {
-            ...p,
-            visits: p.visits.map((v) =>
-              v.id === receipt.visitId
-                ? {
-                    ...v,
-                    receiptId: receipt.id,
-                    amountCharged: receipt.total,
-                    stockDeducted: true,
-                  }
-                : v
-            ),
-          };
-        })
-      );
+  const handleSavePurchase = (purchase: PurchaseRecord) => {
+    const existingStock = stock.find((s) => s.id === purchase.stockItemId);
+    if (!existingStock) return;
+
+    const updatedStock: StockItem = {
+      ...existingStock,
+      quantity: existingStock.quantity + purchase.quantityAdded,
+      lastUpdated: getTodayIso(),
+      updatedAtMs: Date.now(),
+      version: (existingStock.version ?? 0) + 1,
+      syncStatus: 'pending',
+    };
+
+    setPurchases((prev) => [purchase, ...prev]);
+    setStock((prev) =>
+      prev.map((s) => (s.id === updatedStock.id ? updatedStock : s))
+    );
+
+    enqueueSyncOperation({
+      entityType: 'purchase',
+      entityId: purchase.id,
+      action: 'purchase_restock',
+      summary: `Purchase +${purchase.quantityAdded} ${purchase.remedy}`,
+      payload: { purchase, stockSnapshot: updatedStock },
+    });
+
+    setPurchaseModalOpen(false);
+    showToast(`Added +${purchase.quantityAdded} ${purchase.remedy}`);
+  };
+
+  const handleCompleteSale = (receipt: SaleReceipt) => {
+    const enrichedReceipt: SaleReceipt = {
+      ...receipt,
+      updatedAtMs: Date.now(),
+      syncStatus: 'pending',
+    };
+    setSales((prev) => [enrichedReceipt, ...prev]);
+
+    if (enrichedReceipt.patientId && enrichedReceipt.visitId) {
+      const linkedPat = patients.find((p) => p.id === enrichedReceipt.patientId);
+      if (linkedPat) {
+        const nextPat: Patient = {
+          ...linkedPat,
+          visits: linkedPat.visits.map((v) =>
+            v.id === enrichedReceipt.visitId
+              ? {
+                  ...v,
+                  receiptId: enrichedReceipt.id,
+                  amountCharged: enrichedReceipt.total,
+                  stockDeducted: true,
+                }
+              : v
+          ),
+          updatedAtMs: Date.now(),
+          version: (linkedPat.version ?? 0) + 1,
+          syncStatus: 'pending',
+        };
+        setPatients((prev) =>
+          prev.map((p) => (p.id === nextPat.id ? nextPat : p))
+        );
+        enqueueSyncOperation({
+          entityType: 'patient',
+          entityId: nextPat.id,
+          action: 'upsert',
+          summary: `Link bill ${enrichedReceipt.receiptNumber} to ${nextPat.name}`,
+          payload: { patient: nextPat },
+        });
+      }
     }
 
     const deductions = new Map<string, number>();
-    for (const line of receipt.items) {
+    for (const line of enrichedReceipt.items) {
       if (line.stockItemId && !line.skipStockDeduction) {
         deductions.set(
           line.stockItemId,
@@ -677,36 +1767,60 @@ export default function App() {
             ...item,
             quantity: Math.max(0, item.quantity - sold),
             lastUpdated: today,
+            updatedAtMs: Date.now(),
+            version: (item.version ?? 0) + 1,
+            syncStatus: 'pending',
           };
         })
       );
     }
 
-    showToast(`Sale ${receipt.receiptNumber} saved`);
+    enqueueSyncOperation({
+      entityType: 'sale',
+      entityId: enrichedReceipt.id,
+      action: 'sale_checkout',
+      summary: `Sale ${enrichedReceipt.receiptNumber} (${formatCurrency(enrichedReceipt.total)})`,
+      payload: { receipt: enrichedReceipt },
+    });
+
+    showToast(`Sale ${enrichedReceipt.receiptNumber} saved`);
   };
 
   const handleDeleteSale = (receipt: SaleReceipt, restoreStock: boolean) => {
+    if (!canModifyClinicalRecords) {
+      showToast('Staff role cannot delete receipts');
+      return;
+    }
     setSales((prev) => prev.filter((s) => s.id !== receipt.id));
 
-    // Cleanly unlink the deleted receipt from any visit that referenced it
     if (receipt.patientId) {
-      setPatients((prev) =>
-        prev.map((p) => {
-          if (p.id !== receipt.patientId) return p;
-          const hasLink = p.visits.some((v) => v.receiptId === receipt.id);
-          if (!hasLink) return p;
-          return {
-            ...p,
-            visits: p.visits.map((v) =>
-              v.receiptId === receipt.id
-                ? { ...v, receiptId: undefined, amountCharged: undefined }
-                : v
-            ),
-          };
-        })
-      );
+      const linkedPat = patients.find((p) => p.id === receipt.patientId);
+      if (linkedPat && linkedPat.visits.some((v) => v.receiptId === receipt.id)) {
+        const nextPat: Patient = {
+          ...linkedPat,
+          visits: linkedPat.visits.map((v) =>
+            v.receiptId === receipt.id
+              ? { ...v, receiptId: undefined, amountCharged: undefined }
+              : v
+          ),
+          updatedAtMs: Date.now(),
+          version: (linkedPat.version ?? 0) + 1,
+          syncStatus: 'pending',
+        };
+        setPatients((prev) =>
+          prev.map((p) => (p.id === nextPat.id ? nextPat : p))
+        );
+        enqueueSyncOperation({
+          entityType: 'patient',
+          entityId: nextPat.id,
+          action: 'upsert',
+          summary: `Unlink voided receipt ${receipt.receiptNumber}`,
+          payload: { patient: nextPat },
+        });
+      }
     }
 
+    const restoreObj: Record<string, number> = {};
     if (restoreStock) {
       const restores = new Map<string, number>();
       for (const line of receipt.items) {
@@ -718,6 +1832,9 @@ export default function App() {
         }
       }
       if (restores.size > 0) {
+        for (const [k, v] of restores.entries()) {
+          restoreObj[k] = v;
+        }
         const today = getTodayIso();
         setStock((prev) =>
           prev.map((item) => {
@@ -727,182 +1844,324 @@ export default function App() {
               ...item,
               quantity: item.quantity + addBack,
               lastUpdated: today,
+              updatedAtMs: Date.now(),
+              version: (item.version ?? 0) + 1,
+              syncStatus: 'pending',
             };
           })
         );
       }
-      showToast(
-        restores.size > 0 ? 'Receipt deleted & stock restored' : 'Receipt deleted'
-      );
-      return;
     }
 
-    showToast('Receipt deleted');
+    enqueueSyncOperation({
+      entityType: 'sale',
+      entityId: receipt.id,
+      action: 'sale_void',
+      summary: `Void receipt ${receipt.receiptNumber}`,
+      payload: { receiptId: receipt.id, stockRestores: restoreObj },
+    });
+
+    showToast(
+      Object.keys(restoreObj).length > 0
+        ? 'Receipt deleted & stock restored'
+        : 'Receipt deleted'
+    );
   };
 
   return (
-    <div className="min-h-screen bg-surface text-on-surface font-body">
-      {/* Main Responsive Shell: Faithful mobile max-w-md, balanced desktop workspace */}
-      {route.view === 'stock' ? (
-        <div className="min-h-screen max-w-md lg:max-w-2xl mx-auto flex flex-col relative pb-28 print:hidden">
-          <StoreStockView
-            stock={stock}
-            onAdjustQuantity={handleAdjustStock}
-            onAddStock={() => setStockModal({ mode: 'add' })}
-            onEditStock={(item) => setStockModal({ mode: 'edit', item })}
+    <MotionConfig reducedMotion="user">
+      <div className="min-h-screen bg-surface text-on-surface font-body relative overflow-x-clip">
+        {/* Ultra-faint botanical leaf watermark behind top header area */}
+        <HeaderBotanicalWatermark />
+
+        {/* Compact Offline/Sync Status & Android PWA Install Strip */}
+        <div className="relative z-10">
+          <PwaSyncBar
+            isOnline={isOnline}
+            isSyncing={isSyncing}
+            syncQueue={syncQueue}
+            conflictCount={conflicts.length}
+            authProfile={authProfile}
+            onOpenSyncCenter={() => setSyncModalOpen(true)}
+            onQuickSync={() => void runFullSync({ pullCloud: true, silent: false })}
           />
         </div>
-      ) : route.view === 'pos' ? (
-        <div className="min-h-screen max-w-md lg:max-w-5xl mx-auto flex flex-col relative pb-28 print:pb-0 print:max-w-none">
-          <PosView
-            patients={patients}
-            stock={stock}
-            sales={sales}
-            selectedPatientId={posPatientId}
-            pendingCartItems={pendingPosItems}
-            pendingVisitId={pendingPosVisitId || undefined}
-            onConsumePendingCart={() => setPendingPosItems([])}
-            onClearPendingVisit={() => setPendingPosVisitId('')}
-            onSelectPatientId={setPosPatientId}
-            onCompleteSale={handleCompleteSale}
-            onDeleteSale={handleDeleteSale}
-          />
+
+        {/* Main Responsive Shell: Anchored header/dock with smooth AnimatePresence content transitions */}
+        <div className="relative z-10">
+          <AnimatePresence mode="wait" initial={false}>
+            {route.view === 'stock' ? (
+              <motion.div
+                key="view-stock"
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={VIEW_TRANSITION}
+                className="min-h-screen w-full max-w-md lg:max-w-5xl mx-auto flex flex-col relative pb-28 print:hidden"
+              >
+                <StoreStockView
+                  stock={stock}
+                  purchases={purchases}
+                  onAdjustQuantity={handleAdjustStock}
+                  onAddStock={() => setStockModal({ mode: 'add' })}
+                  onEditStock={(item) => setStockModal({ mode: 'edit', item })}
+                  onRecordPurchase={() => setPurchaseModalOpen(true)}
+                  onImportStock={() => setStockImportModalOpen(true)}
+                />
+              </motion.div>
+            ) : route.view === 'pos' ? (
+              <motion.div
+                key="view-pos"
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={VIEW_TRANSITION}
+                className="min-h-screen w-full max-w-md lg:max-w-5xl mx-auto flex flex-col relative pb-28 print:pb-0 print:max-w-none"
+              >
+                <PosView
+                  patients={patients}
+                  stock={stock}
+                  sales={sales}
+                  selectedPatientId={posPatientId}
+                  pendingCartItems={pendingPosItems}
+                  pendingVisitId={pendingPosVisitId || undefined}
+                  onConsumePendingCart={() => setPendingPosItems([])}
+                  onClearPendingVisit={() => setPendingPosVisitId('')}
+                  onSelectPatientId={setPosPatientId}
+                  onCompleteSale={handleCompleteSale}
+                  onDeleteSale={handleDeleteSale}
+                />
+              </motion.div>
+            ) : patients.length === 0 ? (
+              <motion.div
+                key="view-patients-empty"
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={VIEW_TRANSITION}
+                className="min-h-screen w-full max-w-md lg:max-w-5xl mx-auto flex flex-col relative pb-28 print:hidden"
+              >
+                <PatientsView
+                  patients={patients}
+                  sales={sales}
+                  onSelectPatient={handleSelectPatient}
+                  onAddPatient={() => setPatientModal({ mode: 'add' })}
+                />
+              </motion.div>
+            ) : (
+              <motion.div
+                key="view-patients-split"
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={VIEW_TRANSITION}
+                className="min-h-screen w-full max-w-md lg:max-w-5xl mx-auto flex flex-col lg:grid lg:grid-cols-[380px_minmax(0,1fr)] lg:gap-6 relative pb-28 print:hidden"
+              >
+                {/* Desktop Sidebar: Shows searchable patient register alongside detail */}
+                <div
+                  className={`${
+                    route.view === 'patients' ? 'flex flex-col flex-1' : 'hidden lg:flex lg:flex-col'
+                  }`}
+                >
+                  <PatientsView
+                    patients={patients}
+                    sales={sales}
+                    selectedPatientId={activePatient?.id}
+                    onSelectPatient={handleSelectPatient}
+                    onAddPatient={() => setPatientModal({ mode: 'add' })}
+                  />
+                </div>
+
+                {/* Right Pane (or full mobile screen) for Patient Detail / New Visit */}
+                <div
+                  className={`${
+                    route.view === 'patients'
+                      ? 'hidden lg:flex lg:flex-col lg:border-l lg:border-outline-variant/60 lg:pl-4'
+                      : 'flex flex-col flex-1 lg:border-l lg:border-outline-variant/60 lg:pl-4'
+                  }`}
+                >
+                  <AnimatePresence mode="wait" initial={false}>
+                    <motion.div
+                      key={route.view === 'new-visit' ? `new-visit-${activePatient?.id}` : `detail-${activePatient?.id}`}
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -6 }}
+                      transition={VIEW_TRANSITION}
+                      className="flex flex-col flex-1"
+                    >
+                      {route.view === 'new-visit' && activePatient ? (
+                        <NewVisitView
+                          patient={activePatient}
+                          stock={stock}
+                          sales={sales}
+                          onCancel={() =>
+                            setRoute({ view: 'patient-detail', patientId: activePatient.id })
+                          }
+                          onSaveVisit={handleSaveNewVisit}
+                        />
+                      ) : activePatient ? (
+                        <PatientDetailView
+                          patient={activePatient}
+                          sales={sales}
+                          lastSale={activePatientLastSale}
+                          onViewReceipt={(receipt) => setViewingReceipt(receipt)}
+                          onBack={() => {
+                            setRoute({ view: 'patients' });
+                            window.scrollTo({ top: 0, behavior: 'auto' });
+                          }}
+                          onNewVisit={() => {
+                            setRoute({ view: 'new-visit', patientId: activePatient.id });
+                            window.scrollTo({ top: 0, behavior: 'auto' });
+                          }}
+                          onCharge={() => {
+                            setPosPatientId(activePatient.id);
+                            setPendingPosVisitId('');
+                            setRoute({ view: 'pos' });
+                            window.scrollTo({ top: 0, behavior: 'auto' });
+                          }}
+                          onChargeVisit={(visit) => handleChargeVisit(activePatient.id, visit)}
+                          onEditPatient={() =>
+                            setPatientModal({ mode: 'edit', patient: activePatient })
+                          }
+                          onSelectVisit={(visit) =>
+                            setEditingVisit({ patientId: activePatient.id, visit })
+                          }
+                        />
+                      ) : null}
+                    </motion.div>
+                  </AnimatePresence>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
-      ) : patients.length === 0 ? (
-        <div className="min-h-screen max-w-md lg:max-w-2xl mx-auto flex flex-col relative pb-28 print:hidden">
-          <PatientsView
-            patients={patients}
-            sales={sales}
-            onSelectPatient={handleSelectPatient}
-            onAddPatient={() => setPatientModal({ mode: 'add' })}
-          />
-        </div>
-      ) : (
-        <div className="min-h-screen max-w-md lg:max-w-5xl mx-auto flex flex-col lg:grid lg:grid-cols-[380px_minmax(0,1fr)] lg:gap-6 lg:px-4 relative pb-28 print:hidden">
-          {/* Desktop Sidebar: Shows searchable patient register alongside detail */}
-          <div
-            className={`${
-              route.view === 'patients' ? 'flex flex-col flex-1' : 'hidden lg:flex lg:flex-col'
-            }`}
-          >
-            <PatientsView
-              patients={patients}
-              sales={sales}
-              selectedPatientId={activePatient?.id}
-              onSelectPatient={handleSelectPatient}
-              onAddPatient={() => setPatientModal({ mode: 'add' })}
+
+        {/* Subtle Floating Confirmation Toast (never used for critical actions) */}
+        <AnimatePresence>
+          {toast && (
+            <motion.div
+              key="clinic-toast"
+              role="status"
+              aria-live="polite"
+              initial={{ opacity: 0, y: 12, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 8, scale: 0.96 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              className="fixed bottom-24 left-1/2 -translate-x-1/2 z-30 bg-on-surface text-surface rounded-full px-4 py-2 shadow-dock font-label text-label-md whitespace-nowrap pointer-events-none"
+            >
+              {toast}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Floating Pill Bottom Navigation Bar */}
+        <BottomDock activeTab={activeTab} onSelectTab={handleSelectTab} />
+
+        {/* Spring Modals & Bottom Sheets */}
+        <AnimatePresence>
+          {patientModal && (
+            <PatientFormModal
+              key="modal-patient"
+              initialPatient={
+                patientModal.mode === 'edit' ? patientModal.patient : undefined
+              }
+              nextCode={nextPatientCode}
+              onClose={() => setPatientModal(null)}
+              onSave={handleSavePatient}
+              onDelete={
+                patientModal.mode === 'edit' ? handleDeletePatient : undefined
+              }
             />
-          </div>
+          )}
+        </AnimatePresence>
 
-          {/* Right Pane (or full mobile screen) for Patient Detail / New Visit */}
-          <div
-            className={`${
-              route.view === 'patients'
-                ? 'hidden lg:flex lg:flex-col lg:border-l lg:border-outline-variant/60 lg:pl-4'
-                : 'flex flex-col flex-1 lg:border-l lg:border-outline-variant/60 lg:pl-4'
-            }`}
-          >
-            {route.view === 'new-visit' && activePatient ? (
-              <NewVisitView
-                patient={activePatient}
-                stock={stock}
-                sales={sales}
-                onCancel={() =>
-                  setRoute({ view: 'patient-detail', patientId: activePatient.id })
-                }
-                onSaveVisit={handleSaveNewVisit}
-              />
-            ) : activePatient ? (
-              <PatientDetailView
-                patient={activePatient}
-                sales={sales}
-                lastSale={activePatientLastSale}
-                onViewReceipt={(receipt) => setViewingReceipt(receipt)}
-                onBack={() => {
-                  setRoute({ view: 'patients' });
-                  window.scrollTo({ top: 0, behavior: 'auto' });
-                }}
-                onNewVisit={() => {
-                  setRoute({ view: 'new-visit', patientId: activePatient.id });
-                  window.scrollTo({ top: 0, behavior: 'auto' });
-                }}
-                onCharge={() => {
-                  setPosPatientId(activePatient.id);
-                  setPendingPosVisitId('');
-                  setRoute({ view: 'pos' });
-                  window.scrollTo({ top: 0, behavior: 'auto' });
-                }}
-                onChargeVisit={(visit) => handleChargeVisit(activePatient.id, visit)}
-                onEditPatient={() =>
-                  setPatientModal({ mode: 'edit', patient: activePatient })
-                }
-                onSelectVisit={(visit) =>
-                  setEditingVisit({ patientId: activePatient.id, visit })
-                }
-              />
-            ) : null}
-          </div>
-        </div>
-      )}
+        <AnimatePresence>
+          {editingVisit && (
+            <VisitEditModal
+              key="modal-visit-edit"
+              visit={editingVisit.visit}
+              stock={stock}
+              onClose={() => setEditingVisit(null)}
+              onUpdate={handleUpdateVisit}
+              onDelete={handleDeleteVisit}
+            />
+          )}
+        </AnimatePresence>
 
-      {/* Subtle Floating Confirmation Toast */}
-      {toast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-30 bg-on-surface text-surface rounded-full px-4 py-2 shadow-dock font-label text-label-md whitespace-nowrap animate-card pointer-events-none"
-        >
-          {toast}
-        </div>
-      )}
+        <AnimatePresence>
+          {stockModal && (
+            <StockFormModal
+              key="modal-stock"
+              initialItem={stockModal.mode === 'edit' ? stockModal.item : undefined}
+              onClose={() => setStockModal(null)}
+              onSave={handleSaveStockItem}
+              onDelete={
+                stockModal.mode === 'edit' ? handleDeleteStockItem : undefined
+              }
+            />
+          )}
+        </AnimatePresence>
 
-      {/* Floating Pill Bottom Navigation Bar */}
-      <BottomDock activeTab={activeTab} onSelectTab={handleSelectTab} />
+        <AnimatePresence>
+          {purchaseModalOpen && (
+            <PurchaseModal
+              key="modal-purchase"
+              stock={stock}
+              onClose={() => setPurchaseModalOpen(false)}
+              onSavePurchase={handleSavePurchase}
+            />
+          )}
+        </AnimatePresence>
 
-      {/* Modals */}
-      {patientModal && (
-        <PatientFormModal
-          initialPatient={
-            patientModal.mode === 'edit' ? patientModal.patient : undefined
-          }
-          nextCode={nextPatientCode}
-          onClose={() => setPatientModal(null)}
-          onSave={handleSavePatient}
-          onDelete={
-            patientModal.mode === 'edit' ? handleDeletePatient : undefined
-          }
-        />
-      )}
+        <AnimatePresence>
+          {stockImportModalOpen && (
+            <StockImportModal
+              key="modal-stock-import"
+              existingStock={stock}
+              onClose={() => setStockImportModalOpen(false)}
+              onConfirmImport={handleBulkImportStock}
+            />
+          )}
+        </AnimatePresence>
 
-      {editingVisit && (
-        <VisitEditModal
-          visit={editingVisit.visit}
-          stock={stock}
-          onClose={() => setEditingVisit(null)}
-          onUpdate={handleUpdateVisit}
-          onDelete={handleDeleteVisit}
-        />
-      )}
+        <AnimatePresence>
+          {syncModalOpen && (
+            <SyncCenterModal
+              key="modal-sync"
+              isOnline={isOnline}
+              isSyncing={isSyncing}
+              lastSyncedAtMs={lastSyncedAtMs}
+              clinicId={clinicId}
+              patients={patients}
+              stock={stock}
+              sales={sales}
+              purchases={purchases}
+              syncQueue={syncQueue}
+              conflicts={conflicts}
+              authProfile={authProfile}
+              onClose={() => setSyncModalOpen(false)}
+              onSyncNow={() => void runFullSync({ pullCloud: true, silent: false })}
+              onRetryFailed={handleRetryFailed}
+              onDismissConflicts={() => setConflicts([])}
+              onSignIn={handleSignIn}
+              onSignOut={handleSignOut}
+              onRestoreBackup={handleRestoreBackup}
+            />
+          )}
+        </AnimatePresence>
 
-      {stockModal && (
-        <StockFormModal
-          initialItem={stockModal.mode === 'edit' ? stockModal.item : undefined}
-          onClose={() => setStockModal(null)}
-          onSave={handleSaveStockItem}
-          onDelete={
-            stockModal.mode === 'edit' ? handleDeleteStockItem : undefined
-          }
-        />
-      )}
-
-      {viewingReceipt && (
-        <ReceiptModal
-          receipt={viewingReceipt}
-          fromHistory={true}
-          onClose={() => setViewingReceipt(null)}
-          onDelete={handleDeleteSale}
-        />
-      )}
-    </div>
+        <AnimatePresence>
+          {viewingReceipt && (
+            <ReceiptModal
+              key="modal-receipt"
+              receipt={viewingReceipt}
+              fromHistory={true}
+              onClose={() => setViewingReceipt(null)}
+              onDelete={handleDeleteSale}
+            />
+          )}
+        </AnimatePresence>
+      </div>
+    </MotionConfig>
   );
 }

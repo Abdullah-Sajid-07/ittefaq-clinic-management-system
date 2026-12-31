@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from 'react';
+import { motion } from 'framer-motion';
+import { Printer, X } from 'lucide-react';
 import { SaleReceipt } from '../types/clinic';
 import {
   formatCurrency,
@@ -6,6 +8,7 @@ import {
   getSaleItemCategory,
   getSaleItemCategoryLabel,
 } from '../utils/format';
+import { ModalSheet } from './MotionPrimitives';
 
 interface ReceiptModalProps {
   receipt: SaleReceipt;
@@ -57,17 +60,12 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   }, [receipt.items]);
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-on-surface/40 backdrop-blur-[2px] p-0 sm:p-4 print:static print:bg-transparent print:p-0 print:block"
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-      aria-label="Sale receipt"
+    <ModalSheet
+      ariaLabel="Sale receipt"
+      onClose={onClose}
+      backdropClassName="print:static print:bg-transparent print:p-0 print:block"
+      sheetClassName="print:shadow-none print:border-0 print:rounded-none print:max-w-none print:bg-white"
     >
-      <div
-        className="w-full max-w-md bg-surface rounded-t-xl sm:rounded-xl border border-outline-variant shadow-dock max-h-[92vh] overflow-y-auto animate-card print:shadow-none print:border-0 print:rounded-none print:max-w-none print:bg-white"
-        onClick={(e) => e.stopPropagation()}
-      >
         <div className="w-10 h-1.5 bg-surface-container-high rounded-full mx-auto mt-3 sm:hidden print:hidden" />
         <header className="px-5 pt-4 pb-3 border-b border-outline-variant flex items-center justify-between print:hidden">
           <h2 className="font-headline text-title-lg text-primary">
@@ -79,9 +77,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             aria-label="Close receipt"
             className="min-h-11 min-w-11 -mr-2 rounded-full flex items-center justify-center text-on-surface-variant hover:text-on-surface cursor-pointer"
           >
-            <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-              close
-            </span>
+            <X className="w-5 h-5" aria-hidden="true" />
           </button>
         </header>
 
@@ -207,23 +203,23 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
           {/* Actions */}
           <div className="flex flex-col gap-2 print:hidden">
             <div className="grid grid-cols-2 gap-2">
-              <button
+              <motion.button
                 type="button"
                 onClick={() => window.print()}
-                className="min-h-12 rounded-full bg-surface-container-lowest border border-outline-variant text-on-surface font-label text-label-md flex items-center justify-center gap-2 hover:border-primary/40 cursor-pointer"
+                whileTap={{ scale: 0.97 }}
+                className="min-h-12 rounded-full bg-surface-container-lowest border border-outline-variant text-on-surface font-label text-label-md flex items-center justify-center gap-2 hover:border-primary/40 transition-colors cursor-pointer"
               >
-                <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-                  print
-                </span>
+                <Printer className="w-[18px] h-[18px]" aria-hidden="true" />
                 Print
-              </button>
-              <button
+              </motion.button>
+              <motion.button
                 type="button"
                 onClick={onClose}
-                className="min-h-12 rounded-full bg-primary text-on-primary font-label text-label-md flex items-center justify-center gap-2 hover:bg-on-primary-container cursor-pointer"
+                whileTap={{ scale: 0.97 }}
+                className="min-h-12 rounded-full bg-primary text-on-primary font-label text-label-md flex items-center justify-center gap-2 hover:bg-on-primary-container transition-colors cursor-pointer"
               >
                 {fromHistory ? 'Done' : 'New bill'}
-              </button>
+              </motion.button>
             </div>
 
             {fromHistory && onDelete && (
@@ -261,7 +257,6 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             )}
           </div>
         </div>
-      </div>
-    </div>
+    </ModalSheet>
   );
 };

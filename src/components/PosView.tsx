@@ -1,4 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  ArrowDown,
+  Check,
+  ChevronDown,
+  Minus,
+  Plus,
+  Search,
+  X,
+} from 'lucide-react';
 import {
   Patient,
   PaymentMethod,
@@ -21,6 +31,18 @@ import {
   toTitleCaseInput,
 } from '../utils/format';
 import { ReceiptModal } from './ReceiptModal';
+import {
+  EmptySalesIllustration,
+  EmptyStockIllustration,
+} from './BotanicalGraphics';
+import {
+  AnimatedNumber,
+  CARD_TRANSITION,
+  getStaggerDelay,
+  ModalSheet,
+  NAV_SPRING,
+  VIEW_TRANSITION,
+} from './MotionPrimitives';
 
 type PosSubTab = 'register' | 'history';
 
@@ -283,10 +305,12 @@ export const PosView: React.FC<PosViewProps> = ({
   return (
     <div className="flex flex-col flex-1">
       {/* Header */}
-      <header className="px-4 pt-4 pb-3 flex items-center justify-between gap-3 print:hidden">
-        <div>
+      <header className="px-4 pt-4 pb-3 flex items-center justify-between gap-2 print:hidden">
+        <div className="min-w-0">
           <p className="font-body text-label-sm text-on-surface-variant">Ittefaq Homeo</p>
-          <h1 className="font-headline text-headline-lg text-primary">Point of sale</h1>
+          <h1 className="font-headline text-[24px] leading-[30px] sm:text-headline-lg text-primary whitespace-nowrap">
+            Point of sale
+          </h1>
         </div>
 
         <div
@@ -294,37 +318,65 @@ export const PosView: React.FC<PosViewProps> = ({
           aria-label="POS view switch"
           className="inline-flex items-center p-1 bg-surface-container-low border border-outline-variant rounded-full shrink-0"
         >
-          <button
+          <motion.button
             type="button"
             role="tab"
             aria-selected={subTab === 'register'}
             onClick={() => setSubTab('register')}
-            className={`min-h-10 px-4 rounded-full font-label text-label-md whitespace-nowrap transition-colors cursor-pointer ${
+            whileTap={{ scale: 0.97 }}
+            className={`relative min-h-10 px-3 sm:px-4 rounded-full font-label text-[13px] sm:text-label-md whitespace-nowrap transition-colors cursor-pointer ${
               subTab === 'register'
-                ? 'bg-primary text-on-primary'
+                ? 'text-on-primary'
                 : 'text-on-surface-variant hover:text-on-surface'
             }`}
           >
-            New bill
-          </button>
-          <button
+            {subTab === 'register' && (
+              <motion.span
+                layoutId="posSubTabPill"
+                transition={NAV_SPRING}
+                aria-hidden="true"
+                className="absolute inset-0 rounded-full bg-primary"
+              />
+            )}
+            <span className="relative z-10">New bill</span>
+          </motion.button>
+          <motion.button
             type="button"
             role="tab"
             aria-selected={subTab === 'history'}
             onClick={() => setSubTab('history')}
-            className={`min-h-10 px-4 rounded-full font-label text-label-md whitespace-nowrap transition-colors cursor-pointer tabular-nums ${
+            whileTap={{ scale: 0.97 }}
+            className={`relative min-h-10 px-3 sm:px-4 rounded-full font-label text-[13px] sm:text-label-md whitespace-nowrap transition-colors cursor-pointer tabular-nums ${
               subTab === 'history'
-                ? 'bg-primary text-on-primary'
+                ? 'text-on-primary'
                 : 'text-on-surface-variant hover:text-on-surface'
             }`}
           >
-            Sales ({sales.length})
-          </button>
+            {subTab === 'history' && (
+              <motion.span
+                layoutId="posSubTabPill"
+                transition={NAV_SPRING}
+                aria-hidden="true"
+                className="absolute inset-0 rounded-full bg-primary"
+              />
+            )}
+            <span className="relative z-10">
+              Sales (<AnimatedNumber value={sales.length} />)
+            </span>
+          </motion.button>
         </div>
       </header>
 
+      <AnimatePresence mode="wait" initial={false}>
       {subTab === 'register' ? (
-        <main className="px-4 flex flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_380px] gap-5 flex-1 print:hidden">
+        <motion.main
+          key="pos-register"
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -6 }}
+          transition={VIEW_TRANSITION}
+          className="px-4 flex flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_380px] gap-5 flex-1 print:hidden"
+        >
           {/* Left Column: Customer + Item Picker */}
           <div className="flex flex-col gap-4">
             {/* Patient / Customer Section */}
@@ -358,22 +410,28 @@ export const PosView: React.FC<PosViewProps> = ({
                   >
                     Customer
                   </label>
-                  <select
-                    id="pos-customer"
-                    value={selectedPatientId}
-                    onChange={(e) => {
-                      if (pendingVisitId) onClearPendingVisit?.();
-                      onSelectPatientId(e.target.value);
-                    }}
-                    className="w-full min-h-12 px-4 bg-surface-container-lowest border border-outline-variant rounded-full font-body text-body-md text-on-surface shadow-card focus:border-primary focus:outline-none"
-                  >
-                    <option value="">Walk-in customer</option>
-                    {sortedPatients.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="relative">
+                    <select
+                      id="pos-customer"
+                      value={selectedPatientId}
+                      onChange={(e) => {
+                        if (pendingVisitId) onClearPendingVisit?.();
+                        onSelectPatientId(e.target.value);
+                      }}
+                      className="w-full min-h-12 pl-4 pr-11 appearance-none bg-surface-container-lowest border border-outline-variant rounded-full font-body text-body-md text-on-surface shadow-card focus:border-primary focus:outline-none cursor-pointer"
+                    >
+                      <option value="">Walk-in customer</option>
+                      {sortedPatients.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown
+                      className="w-[18px] h-[18px] text-[#233329] pointer-events-none absolute right-4 top-1/2 -translate-y-1/2"
+                      aria-hidden="true"
+                    />
+                  </div>
                   {selectedPatient && (
                     <div className="mt-1 px-4 py-2.5 rounded-md bg-surface-container-low border border-outline-variant flex items-center justify-between gap-3 animate-card">
                       {selectedPatientLastSale ? (
@@ -413,17 +471,15 @@ export const PosView: React.FC<PosViewProps> = ({
             {/* Search + Custom Item */}
             <div className="flex items-center gap-2">
               <div className="relative flex-1">
-                <span
-                  className="material-symbols-outlined text-title-md text-outline absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"
+                <Search
+                  className="w-5 h-5 text-outline absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"
                   aria-hidden="true"
-                >
-                  search
-                </span>
+                />
                 <input
                   type="search"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search stock to add"
+                  placeholder="Search stock..."
                   aria-label="Search stock items to add to bill"
                   className="w-full min-h-12 pl-12 pr-10 bg-surface-container-lowest border border-outline-variant rounded-full font-body text-body-md text-on-surface placeholder:text-outline shadow-card focus:border-primary focus:ring-2 focus:ring-primary/15 focus:outline-none"
                 />
@@ -434,72 +490,98 @@ export const PosView: React.FC<PosViewProps> = ({
                     aria-label="Clear search"
                     className="min-h-10 min-w-10 rounded-full flex items-center justify-center text-outline hover:text-on-surface absolute right-1 top-1/2 -translate-y-1/2 cursor-pointer"
                   >
-                    <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-                      close
-                    </span>
+                    <X className="w-[18px] h-[18px]" aria-hidden="true" />
                   </button>
                 )}
               </div>
 
-              <button
+              <motion.button
                 type="button"
                 onClick={() => setShowCustomModal(true)}
+                whileTap={{ scale: 0.97 }}
                 className="inline-flex items-center justify-center gap-1 min-h-12 px-4 rounded-full bg-secondary-container text-on-secondary-container font-label text-label-md hover:bg-primary-container transition-colors shrink-0 cursor-pointer whitespace-nowrap"
               >
-                <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-                  add
-                </span>
+                <Plus className="w-[18px] h-[18px]" aria-hidden="true" />
                 Custom
-              </button>
+              </motion.button>
             </div>
 
             {/* Quick-Add Stock Picker Card */}
-            <section className="bg-surface-container-lowest border border-outline-variant rounded-xl shadow-card overflow-hidden animate-card">
+            <motion.section
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ ...CARD_TRANSITION, delay: getStaggerDelay(0) }}
+              className="bg-surface-container-lowest border border-outline-variant rounded-xl shadow-card overflow-hidden"
+            >
               {stock.length === 0 ? (
                 <div className="px-5 py-8 flex flex-col items-center text-center gap-3">
-                  <span
-                    className="material-symbols-outlined text-3xl text-outline"
-                    aria-hidden="true"
-                  >
-                    point_of_sale
-                  </span>
-                  <p className="font-body text-body-md text-on-surface-variant max-w-xs text-pretty">
+                  <EmptyStockIllustration className="w-40 h-32 -mb-1" />
+                  <p className="font-body text-body-md text-[#233329] max-w-xs text-pretty">
                     No stock items yet. Add items in the Stock tab or tap Custom to bill a fee or medicine now.
                   </p>
-                  <button
+                  <motion.button
                     type="button"
                     onClick={() => setShowCustomModal(true)}
+                    whileTap={{ scale: 0.97 }}
                     className="inline-flex items-center justify-center gap-2 min-h-11 px-5 rounded-full bg-primary-container text-on-primary-container font-label text-label-md hover:bg-secondary-container transition-colors cursor-pointer"
                   >
-                    <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
-                      add
-                    </span>
+                    <Plus className="w-[18px] h-[18px]" aria-hidden="true" />
                     Add custom item
-                  </button>
+                  </motion.button>
                 </div>
               ) : filteredStock.length === 0 ? (
                 <div className="px-5 py-8 flex flex-col items-center text-center gap-3">
-                  <p className="font-body text-body-md text-on-surface-variant">
+                  <p className="font-body text-body-md text-[#233329]">
                     No stock items match &ldquo;{query}&rdquo;.
                   </p>
-                  <button
+                  <motion.button
                     type="button"
                     onClick={() => setQuery('')}
-                    className="min-h-11 px-4 rounded-full bg-secondary-container text-on-secondary-container font-label text-label-md cursor-pointer"
+                    whileTap={{ scale: 0.97 }}
+                    className="min-h-11 px-4 rounded-full bg-secondary-container text-on-secondary-container font-label text-label-md transition-colors cursor-pointer"
                   >
                     Clear search
-                  </button>
+                  </motion.button>
                 </div>
               ) : (
-                <ol className="divide-y divide-outline-variant">
-                  {filteredStock.map((item) => {
+                <>
+                  <div className="px-5 py-2.5 border-b border-outline-variant bg-surface-container-low/60 flex items-center justify-between gap-2">
+                    <span className="font-label text-label-sm text-on-surface-variant tabular-nums">
+                      {filteredStock.length === stock.length
+                        ? `Stock items (${stock.length})`
+                        : `Showing ${filteredStock.length} of ${stock.length}`}
+                    </span>
+                    {cart.length > 0 && (
+                      <motion.button
+                        type="button"
+                        onClick={() =>
+                          document
+                            .getElementById('pos-current-bill')
+                            ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                        }
+                        whileTap={{ scale: 0.97 }}
+                        className="lg:hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-primary text-on-primary font-label text-label-sm tabular-nums cursor-pointer"
+                      >
+                        <span>
+                          Bill (<AnimatedNumber value={cart.reduce((s, c) => s + c.quantity, 0)} />) ·{' '}
+                          <AnimatedNumber value={total}>{formatCurrency(total)}</AnimatedNumber>
+                        </span>
+                        <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
+                      </motion.button>
+                    )}
+                  </div>
+                  <ol className="divide-y divide-outline-variant max-h-64 sm:max-h-72 lg:max-h-[34rem] overflow-y-auto">
+                  {filteredStock.map((item, idx) => {
                     const inCartQty = getCartQtyForStock(item.id);
                     const outOfStock = item.quantity === 0;
                     const maxedOut = inCartQty >= item.quantity;
 
                     return (
-                      <li
+                      <motion.li
                         key={item.id}
+                        initial={idx < 10 ? { opacity: 0, y: 8 } : false}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ ...CARD_TRANSITION, delay: idx < 10 ? getStaggerDelay(idx) : 0 }}
                         className="px-5 py-3.5 flex items-center justify-between gap-3"
                       >
                         <div className="flex flex-col gap-1 min-w-0 flex-1">
@@ -525,25 +607,38 @@ export const PosView: React.FC<PosViewProps> = ({
                           </div>
                         </div>
 
-                        <button
+                        <motion.button
                           type="button"
                           onClick={() => handleAddStockItem(item)}
                           disabled={outOfStock || maxedOut}
+                          whileTap={{ scale: 0.96 }}
                           className="min-h-11 px-4 rounded-full font-label text-label-md tabular-nums transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0 whitespace-nowrap bg-primary-container text-on-primary-container hover:bg-primary hover:text-on-primary"
                         >
-                          {inCartQty > 0 ? `Added (${inCartQty})` : '+ Add'}
-                        </button>
-                      </li>
+                          {inCartQty > 0 ? (
+                            <>
+                              Added (<AnimatedNumber value={inCartQty} />)
+                            </>
+                          ) : (
+                            '+ Add'
+                          )}
+                        </motion.button>
+                      </motion.li>
                     );
                   })}
-                </ol>
+                  </ol>
+                </>
               )}
-            </section>
+            </motion.section>
           </div>
 
           {/* Right Column: Current Bill / Cart */}
-          <div className="flex flex-col gap-4">
-            <section className="bg-surface-container-lowest border border-outline-variant rounded-xl shadow-card overflow-hidden animate-card">
+          <div id="pos-current-bill" className="flex flex-col gap-4 lg:sticky lg:top-4 lg:self-start scroll-mt-4">
+            <motion.section
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ ...CARD_TRANSITION, delay: getStaggerDelay(1) }}
+              className="bg-surface-container-lowest border border-outline-variant rounded-xl shadow-card overflow-hidden"
+            >
               <header className="px-5 py-4 border-b border-outline-variant flex items-center justify-between bg-surface-container-low/60">
                 <h2 className="font-body text-title-md font-semibold text-on-surface">
                   Current bill
@@ -564,18 +659,28 @@ export const PosView: React.FC<PosViewProps> = ({
 
               {cart.length === 0 ? (
                 <div className="px-5 py-8 text-center">
-                  <p className="font-body text-body-md text-on-surface-variant">
+                  <p className="font-body text-body-md text-[#233329]">
                     Tap items from stock or add a custom item to build a bill.
                   </p>
                 </div>
               ) : (
                 <>
-                  <ol className="divide-y divide-outline-variant">
+                  <ol className="divide-y divide-outline-variant overflow-hidden">
+                    <AnimatePresence initial={false}>
                     {cart.map((line) => {
                       const lineCategory = getSaleItemCategory(line);
                       const lineCategoryLabel = getSaleItemCategoryLabel(lineCategory);
                       return (
-                      <li key={line.id} className="px-5 py-3.5 flex flex-col gap-2.5">
+                      <motion.li
+                        key={line.id}
+                        layout
+                        initial={{ opacity: 0, height: 0 }}
+                        animate={{ opacity: 1, height: 'auto' }}
+                        exit={{ opacity: 0, height: 0 }}
+                        transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                        className="overflow-hidden"
+                      >
+                        <div className="px-5 py-3.5 flex flex-col gap-2.5">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0 flex-1">
                             <h3 className="font-body text-body-md font-semibold text-primary">
@@ -589,16 +694,15 @@ export const PosView: React.FC<PosViewProps> = ({
                               )}
                             </p>
                           </div>
-                          <button
+                          <motion.button
                             type="button"
                             onClick={() => handleRemoveLine(line.id)}
                             aria-label={`Remove ${line.name}`}
+                            whileTap={{ scale: 0.9 }}
                             className="min-h-9 min-w-9 -mr-2 -mt-1 rounded-full flex items-center justify-center text-outline hover:text-error cursor-pointer"
                           >
-                            <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-                              close
-                            </span>
-                          </button>
+                            <X className="w-[18px] h-[18px]" aria-hidden="true" />
+                          </motion.button>
                         </div>
 
                         <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -626,38 +730,40 @@ export const PosView: React.FC<PosViewProps> = ({
 
                           {/* Quantity stepper */}
                           <div className="flex items-center gap-1 bg-surface-container-low border border-outline-variant rounded-full p-0.5">
-                            <button
+                            <motion.button
                               type="button"
                               onClick={() => handleUpdateLineQty(line.id, -1)}
                               aria-label={`Decrease quantity for ${line.name}`}
+                              whileTap={{ scale: 0.92 }}
                               className="min-h-9 min-w-9 rounded-full flex items-center justify-center text-on-surface hover:bg-surface-container-lowest cursor-pointer"
                             >
-                              <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
-                                remove
-                              </span>
-                            </button>
+                              <Minus className="w-4 h-4" aria-hidden="true" />
+                            </motion.button>
                             <span className="min-w-7 text-center font-body text-label-md text-on-surface tabular-nums">
-                              {line.quantity}
+                              <AnimatedNumber value={line.quantity} />
                             </span>
-                            <button
+                            <motion.button
                               type="button"
                               onClick={() => handleUpdateLineQty(line.id, 1)}
                               aria-label={`Increase quantity for ${line.name}`}
+                              whileTap={{ scale: 0.92 }}
                               className="min-h-9 min-w-9 rounded-full flex items-center justify-center bg-primary text-on-primary hover:bg-on-primary-container cursor-pointer"
                             >
-                              <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
-                                add
-                              </span>
-                            </button>
+                              <Plus className="w-4 h-4" aria-hidden="true" />
+                            </motion.button>
                           </div>
 
                           <span className="font-body text-label-md font-semibold text-on-surface tabular-nums ml-auto">
-                            {formatCurrency(line.unitPrice * line.quantity)}
+                            <AnimatedNumber value={line.unitPrice * line.quantity}>
+                              {formatCurrency(line.unitPrice * line.quantity)}
+                            </AnimatedNumber>
                           </span>
                         </div>
-                      </li>
+                        </div>
+                      </motion.li>
                       );
                     })}
+                    </AnimatePresence>
                   </ol>
 
                   {/* Checkout Details */}
@@ -689,18 +795,27 @@ export const PosView: React.FC<PosViewProps> = ({
                         {PAYMENT_METHODS.map((method) => {
                           const active = paymentMethod === method;
                           return (
-                            <button
+                            <motion.button
                               key={method}
                               type="button"
                               onClick={() => setPaymentMethod(method)}
-                              className={`min-h-9 rounded-full font-label text-label-sm transition-colors cursor-pointer ${
+                              whileTap={{ scale: 0.97 }}
+                              className={`relative min-h-9 rounded-full font-label text-label-sm transition-colors cursor-pointer ${
                                 active
-                                  ? 'bg-primary text-on-primary'
+                                  ? 'text-on-primary'
                                   : 'text-on-surface-variant hover:text-on-surface'
                               }`}
                             >
-                              {method}
-                            </button>
+                              {active && (
+                                <motion.span
+                                  layoutId="posPaymentPill"
+                                  transition={NAV_SPRING}
+                                  aria-hidden="true"
+                                  className="absolute inset-0 rounded-full bg-primary"
+                                />
+                              )}
+                              <span className="relative z-10">{method}</span>
+                            </motion.button>
                           );
                         })}
                       </div>
@@ -719,12 +834,16 @@ export const PosView: React.FC<PosViewProps> = ({
                     <div className="flex flex-col gap-1.5 pt-2 border-t border-outline-variant">
                       <div className="flex items-center justify-between text-label-md text-on-surface-variant">
                         <span>Subtotal</span>
-                        <span className="tabular-nums">{formatCurrency(subtotal)}</span>
+                        <AnimatedNumber value={subtotal}>
+                          {formatCurrency(subtotal)}
+                        </AnimatedNumber>
                       </div>
                       {discount > 0 && (
                         <div className="flex items-center justify-between text-label-md text-on-surface-variant">
                           <span>Discount</span>
-                          <span className="tabular-nums">− {formatCurrency(discount)}</span>
+                          <span className="tabular-nums">
+                            − <AnimatedNumber value={discount}>{formatCurrency(discount)}</AnimatedNumber>
+                          </span>
                         </div>
                       )}
                       <div className="flex items-center justify-between pt-1">
@@ -732,91 +851,125 @@ export const PosView: React.FC<PosViewProps> = ({
                           Total
                         </span>
                         <span className="font-headline text-title-lg text-primary tabular-nums">
-                          {formatCurrency(total)}
+                          <AnimatedNumber value={total}>{formatCurrency(total)}</AnimatedNumber>
                         </span>
                       </div>
                     </div>
 
-                    <button
+                    <motion.button
                       type="button"
                       onClick={handleCheckout}
-                      className="w-full min-h-12 rounded-full bg-primary text-on-primary font-label text-label-lg flex items-center justify-center gap-2 hover:bg-on-primary-container active:scale-[0.98] transition-all cursor-pointer"
+                      whileTap={{ scale: 0.97 }}
+                      className="w-full min-h-12 rounded-full bg-primary text-on-primary font-label text-label-lg flex items-center justify-center gap-2 hover:bg-on-primary-container transition-colors cursor-pointer"
                     >
-                      <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-                        check
+                      <Check className="w-[18px] h-[18px]" aria-hidden="true" />
+                      <span>
+                        Complete sale · <AnimatedNumber value={total}>{formatCurrency(total)}</AnimatedNumber>
                       </span>
-                      Complete sale · {formatCurrency(total)}
-                    </button>
+                    </motion.button>
                   </div>
                 </>
               )}
-            </section>
+            </motion.section>
           </div>
-        </main>
+        </motion.main>
       ) : (
         /* Sales History View */
-        <main className="px-4 flex flex-col gap-5 flex-1 print:hidden">
+        <motion.main
+          key="pos-history"
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -6 }}
+          transition={VIEW_TRANSITION}
+          className="px-4 flex flex-col gap-5 flex-1 print:hidden"
+        >
           {/* Summary Strip */}
-          <section className="grid grid-cols-3 gap-3 animate-card">
-            <div className="bg-surface-container-lowest border border-outline-variant rounded-xl p-4 shadow-card flex flex-col gap-1">
+          <section className="grid grid-cols-3 gap-3">
+            <motion.div
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ ...CARD_TRANSITION, delay: getStaggerDelay(0) }}
+              className="bg-surface-container-lowest border border-outline-variant rounded-xl p-4 shadow-card flex flex-col gap-1"
+            >
               <span className="font-body text-label-sm text-on-surface-variant">
                 Today
               </span>
               <span className="font-body text-title-md font-semibold text-primary tabular-nums truncate">
-                {formatCurrency(historyStats.todaySales)}
+                <AnimatedNumber value={historyStats.todaySales}>
+                  {formatCurrency(historyStats.todaySales)}
+                </AnimatedNumber>
               </span>
-            </div>
-            <div className="bg-surface-container-lowest border border-outline-variant rounded-xl p-4 shadow-card flex flex-col gap-1">
+            </motion.div>
+            <motion.div
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ ...CARD_TRANSITION, delay: getStaggerDelay(1) }}
+              className="bg-surface-container-lowest border border-outline-variant rounded-xl p-4 shadow-card flex flex-col gap-1"
+            >
               <span className="font-body text-label-sm text-on-surface-variant">
                 Bills today
               </span>
               <span className="font-body text-title-md font-semibold text-primary tabular-nums">
-                {historyStats.todayBills}
+                <AnimatedNumber value={historyStats.todayBills} />
               </span>
-            </div>
-            <div className="bg-surface-container-lowest border border-outline-variant rounded-xl p-4 shadow-card flex flex-col gap-1">
+            </motion.div>
+            <motion.div
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ ...CARD_TRANSITION, delay: getStaggerDelay(2) }}
+              className="bg-surface-container-lowest border border-outline-variant rounded-xl p-4 shadow-card flex flex-col gap-1"
+            >
               <span className="font-body text-label-sm text-on-surface-variant">
                 All time
               </span>
               <span className="font-body text-title-md font-semibold text-primary tabular-nums truncate">
-                {formatCurrency(historyStats.allTime)}
+                <AnimatedNumber value={historyStats.allTime}>
+                  {formatCurrency(historyStats.allTime)}
+                </AnimatedNumber>
               </span>
-            </div>
+            </motion.div>
           </section>
 
           {/* Receipts List */}
-          <section className="bg-surface-container-lowest border border-outline-variant rounded-xl shadow-card overflow-hidden animate-card">
+          <motion.section
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ ...CARD_TRANSITION, delay: getStaggerDelay(3) }}
+            className="bg-surface-container-lowest border border-outline-variant rounded-xl shadow-card overflow-hidden"
+          >
             {sales.length === 0 ? (
               <div className="px-5 py-10 flex flex-col items-center text-center gap-3">
-                <span
-                  className="material-symbols-outlined text-4xl text-outline"
-                  aria-hidden="true"
-                >
-                  receipt_long
-                </span>
+                <EmptySalesIllustration className="w-44 h-36 -mb-1" />
                 <h2 className="font-headline text-title-lg text-primary">
                   No sales yet
                 </h2>
-                <p className="font-body text-body-md text-on-surface-variant max-w-xs">
+                <p className="font-body text-body-md text-[#233329] max-w-xs">
                   Completed bills and printable receipts will appear here.
                 </p>
-                <button
+                <motion.button
                   type="button"
                   onClick={() => setSubTab('register')}
-                  className="mt-1 min-h-11 px-5 rounded-full bg-primary text-on-primary font-label text-label-md cursor-pointer"
+                  whileTap={{ scale: 0.97 }}
+                  className="mt-1 min-h-11 px-5 rounded-full bg-primary text-on-primary font-label text-label-md hover:bg-on-primary-container transition-colors cursor-pointer"
                 >
                   Create first bill
-                </button>
+                </motion.button>
               </div>
             ) : (
               <ol className="divide-y divide-outline-variant">
-                {sales.map((sale) => (
-                  <li key={sale.id}>
-                    <button
+                {sales.map((sale, idx) => (
+                  <motion.li
+                    key={sale.id}
+                    initial={idx < 10 ? { opacity: 0, y: 8 } : false}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ ...CARD_TRANSITION, delay: idx < 10 ? getStaggerDelay(idx) : 0 }}
+                  >
+                    <motion.button
                       type="button"
                       onClick={() => {
                         setActiveReceipt({ receipt: sale, fromHistory: true });
                       }}
+                      whileTap={{ scale: 0.985 }}
                       className="w-full text-left px-5 py-4 flex items-center justify-between gap-3 hover:bg-surface-container-low/50 transition-colors cursor-pointer"
                     >
                       <div className="flex flex-col gap-1 min-w-0 flex-1">
@@ -827,6 +980,16 @@ export const PosView: React.FC<PosViewProps> = ({
                           <span className="font-body text-label-sm text-on-surface-variant tabular-nums">
                             {sale.receiptNumber}
                           </span>
+                          {sale.syncStatus === 'pending' && (
+                            <span className="px-1.5 py-0.5 rounded-sm bg-warning-container text-on-warning-container font-label text-[11px]">
+                              Pending
+                            </span>
+                          )}
+                          {sale.syncStatus === 'failed' && (
+                            <span className="px-1.5 py-0.5 rounded-sm bg-error-container text-on-error-container font-label text-[11px]">
+                              Failed
+                            </span>
+                          )}
                         </div>
                         <p className="font-body text-label-sm text-on-surface-variant tabular-nums">
                           {formatReceiptDateTime(sale.createdAt)} · {sale.paymentMethod} ·{' '}
@@ -837,28 +1000,24 @@ export const PosView: React.FC<PosViewProps> = ({
                       <span className="font-body text-title-md font-semibold text-on-surface tabular-nums shrink-0">
                         {formatCurrency(sale.total)}
                       </span>
-                    </button>
-                  </li>
+                    </motion.button>
+                  </motion.li>
                 ))}
               </ol>
             )}
-          </section>
-        </main>
+          </motion.section>
+        </motion.main>
       )}
+      </AnimatePresence>
 
       {/* Custom Item Modal */}
+      <AnimatePresence>
       {showCustomModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-on-surface/40 backdrop-blur-[2px] p-0 sm:p-4 print:hidden"
-          onClick={() => setShowCustomModal(false)}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Add custom item"
+        <ModalSheet
+          ariaLabel="Add custom item"
+          onClose={() => setShowCustomModal(false)}
+          backdropClassName="print:hidden"
         >
-          <div
-            className="w-full max-w-md bg-surface rounded-t-xl sm:rounded-xl border border-outline-variant shadow-dock animate-card"
-            onClick={(e) => e.stopPropagation()}
-          >
             <div className="w-10 h-1.5 bg-surface-container-high rounded-full mx-auto mt-3 sm:hidden" />
             <header className="px-5 pt-4 pb-3 border-b border-outline-variant flex items-center justify-between">
               <h2 className="font-headline text-title-lg text-primary">
@@ -870,9 +1029,7 @@ export const PosView: React.FC<PosViewProps> = ({
                 aria-label="Close modal"
                 className="min-h-11 min-w-11 -mr-2 rounded-full flex items-center justify-center text-on-surface-variant hover:text-on-surface cursor-pointer"
               >
-                <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-                  close
-                </span>
+                <X className="w-5 h-5" aria-hidden="true" />
               </button>
             </header>
 
@@ -897,7 +1054,7 @@ export const PosView: React.FC<PosViewProps> = ({
                   ).map((opt) => {
                     const active = customCategory === opt.id;
                     return (
-                      <button
+                      <motion.button
                         key={opt.id}
                         type="button"
                         onClick={() => {
@@ -907,14 +1064,23 @@ export const PosView: React.FC<PosViewProps> = ({
                             setCustomName('Consultation fee');
                           }
                         }}
-                        className={`min-h-9 rounded-full font-label text-label-sm transition-colors cursor-pointer whitespace-nowrap ${
+                        whileTap={{ scale: 0.97 }}
+                        className={`relative min-h-9 rounded-full font-label text-label-sm transition-colors cursor-pointer whitespace-nowrap ${
                           active
-                            ? 'bg-primary text-on-primary'
+                            ? 'text-on-primary'
                             : 'text-on-surface-variant hover:text-on-surface'
                         }`}
                       >
-                        {opt.label}
-                      </button>
+                        {active && (
+                          <motion.span
+                            layoutId="posCustomCatPill"
+                            transition={NAV_SPRING}
+                            aria-hidden="true"
+                            className="absolute inset-0 rounded-full bg-primary"
+                          />
+                        )}
+                        <span className="relative z-10">{opt.label}</span>
+                      </motion.button>
                     );
                   })}
                 </div>
@@ -1007,18 +1173,20 @@ export const PosView: React.FC<PosViewProps> = ({
                 Not deducted from clinic stock.
               </p>
 
-              <button
+              <motion.button
                 type="submit"
+                whileTap={{ scale: 0.97 }}
                 className="w-full min-h-12 rounded-full bg-primary text-on-primary font-label text-label-lg hover:bg-on-primary-container transition-colors cursor-pointer"
               >
                 Add to bill
-              </button>
+              </motion.button>
             </form>
-          </div>
-        </div>
+        </ModalSheet>
       )}
+      </AnimatePresence>
 
       {/* Printable Receipt Modal */}
+      <AnimatePresence>
       {activeReceipt && (
         <ReceiptModal
           receipt={activeReceipt.receipt}
@@ -1027,6 +1195,7 @@ export const PosView: React.FC<PosViewProps> = ({
           onDelete={onDeleteSale}
         />
       )}
+      </AnimatePresence>
     </div>
   );
 };

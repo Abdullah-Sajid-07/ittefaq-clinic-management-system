@@ -1,4 +1,16 @@
 import React, { useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  AlertCircle,
+  ArrowLeft,
+  Check,
+  ChevronDown,
+  History,
+  Minus,
+  Plus,
+  ReceiptText,
+  X,
+} from 'lucide-react';
 import {
   Patient,
   SaleReceipt,
@@ -18,6 +30,7 @@ import {
   parseStockQuantity,
   toTitleCaseInput,
 } from '../utils/format';
+import { CARD_TRANSITION, getStaggerDelay } from './MotionPrimitives';
 
 interface NewVisitViewProps {
   patient: Patient;
@@ -223,26 +236,24 @@ export const NewVisitView: React.FC<NewVisitViewProps> = ({
     <form onSubmit={handleSubmit} className="flex flex-col flex-1">
       {/* Contextual Header */}
       <header className="px-4 pt-4 pb-3 flex items-center justify-between gap-3">
-        <button
+        <motion.button
           type="button"
           onClick={onCancel}
-          className="inline-flex items-center justify-center gap-1 min-h-12 bg-surface-container-lowest text-on-surface border border-outline-variant rounded-full px-4 shadow-card transition-all duration-state-change ease-state-change hover:border-primary/40 active:scale-[0.98] shrink-0 cursor-pointer"
+          whileTap={{ scale: 0.97 }}
+          className="inline-flex items-center justify-center gap-1.5 min-h-12 bg-surface-container-lowest text-on-surface border border-outline-variant rounded-full px-4 shadow-card hover:border-primary/40 transition-colors shrink-0 cursor-pointer"
         >
-          <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-            arrow_back
-          </span>
+          <ArrowLeft className="w-[18px] h-[18px]" aria-hidden="true" />
           <span className="font-label text-label-lg whitespace-nowrap">Back</span>
-        </button>
+        </motion.button>
 
-        <button
+        <motion.button
           type="submit"
-          className="inline-flex items-center justify-center gap-2 min-h-12 bg-primary text-on-primary rounded-full px-5 shadow-card transition-all duration-state-change ease-state-change hover:bg-on-primary-container active:scale-[0.98] shrink-0 cursor-pointer"
+          whileTap={{ scale: 0.97 }}
+          className="inline-flex items-center justify-center gap-2 min-h-12 bg-primary text-on-primary rounded-full px-5 shadow-card hover:bg-on-primary-container transition-colors shrink-0 cursor-pointer"
         >
-          <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-            check
-          </span>
+          <Check className="w-[18px] h-[18px]" aria-hidden="true" />
           <span className="font-label text-label-lg whitespace-nowrap">Save visit</span>
-        </button>
+        </motion.button>
       </header>
 
       {/* Main Content */}
@@ -257,15 +268,16 @@ export const NewVisitView: React.FC<NewVisitViewProps> = ({
         </div>
 
         {/* Compact Last Visit Summary */}
-        <section
+        <motion.section
           aria-label="Last Visit Summary"
-          className="bg-surface-container-low border border-outline-variant rounded-xl px-4 py-3 flex flex-col gap-2 animate-card"
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ ...CARD_TRANSITION, delay: getStaggerDelay(0) }}
+          className="bg-surface-container-low border border-outline-variant rounded-xl px-4 py-3 flex flex-col gap-2"
         >
           <div className="flex items-center justify-between gap-3">
             <span className="font-label text-label-sm text-primary flex items-center gap-1.5">
-              <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
-                history
-              </span>
+              <History className="w-4 h-4" aria-hidden="true" />
               Last visit
             </span>
             {lastEntry && (
@@ -338,22 +350,25 @@ export const NewVisitView: React.FC<NewVisitViewProps> = ({
               </p>
             </div>
           )}
-        </section>
+        </motion.section>
 
         {error && (
           <div
             role="alert"
             className="px-4 py-3 rounded-md bg-error-container text-on-error-container font-body text-label-md flex items-center gap-2"
           >
-            <span className="material-symbols-outlined text-title-md shrink-0" aria-hidden="true">
-              error
-            </span>
+            <AlertCircle className="w-[18px] h-[18px] shrink-0" aria-hidden="true" />
             <span>{error}</span>
           </div>
         )}
 
         {/* Single Clean Register-Style Prescription Card */}
-        <section className="bg-surface-container-lowest border border-outline-variant rounded-xl p-5 shadow-card flex flex-col gap-5 animate-card">
+        <motion.section
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ ...CARD_TRANSITION, delay: getStaggerDelay(1) }}
+          className="bg-surface-container-lowest border border-outline-variant rounded-xl p-5 shadow-card flex flex-col gap-5"
+        >
           {/* Date */}
           <div className="flex items-center justify-between gap-3">
             <label
@@ -421,10 +436,11 @@ export const NewVisitView: React.FC<NewVisitViewProps> = ({
               />
               <div className="flex flex-wrap gap-1.5">
                 {LOOSE_1_DOSAGE_SHORTCUTS.map((preset) => (
-                  <button
+                  <motion.button
                     key={preset}
                     type="button"
                     onClick={() => setLoose1Dosage(preset)}
+                    whileTap={{ scale: 0.96 }}
                     className={`min-h-8 px-3 rounded-sm border font-body text-label-sm transition-colors cursor-pointer ${
                       loose1Dosage === preset
                         ? 'bg-primary text-on-primary border-primary'
@@ -432,7 +448,7 @@ export const NewVisitView: React.FC<NewVisitViewProps> = ({
                     }`}
                   >
                     {preset}
-                  </button>
+                  </motion.button>
                 ))}
               </div>
             </div>
@@ -487,10 +503,11 @@ export const NewVisitView: React.FC<NewVisitViewProps> = ({
               />
               <div className="flex flex-wrap gap-1.5">
                 {LOOSE_2_DOSAGE_SHORTCUTS.map((preset) => (
-                  <button
+                  <motion.button
                     key={preset}
                     type="button"
                     onClick={() => setLoose2Dosage(preset)}
+                    whileTap={{ scale: 0.96 }}
                     className={`min-h-8 px-3 rounded-sm border font-body text-label-sm transition-colors cursor-pointer ${
                       loose2Dosage === preset
                         ? 'bg-primary text-on-primary border-primary'
@@ -498,7 +515,7 @@ export const NewVisitView: React.FC<NewVisitViewProps> = ({
                     }`}
                   >
                     {preset}
-                  </button>
+                  </motion.button>
                 ))}
               </div>
             </div>
@@ -513,15 +530,23 @@ export const NewVisitView: React.FC<NewVisitViewProps> = ({
               Syrup / tablets from stock (optional)
             </label>
 
+            <AnimatePresence initial={false}>
             {stockLines.length > 0 && (
-              <ul className="flex flex-col gap-2.5">
+              <ul className="flex flex-col gap-2.5 overflow-hidden">
+                <AnimatePresence initial={false}>
                 {stockLines.map((line) => {
                   const matched = stock.find((s) => s.id === line.stockItemId);
                   return (
-                    <li
+                    <motion.li
                       key={line.id}
-                      className="px-3.5 py-3 rounded-lg bg-surface-container-low border border-outline-variant flex flex-col gap-2.5"
+                      layout
+                      initial={{ opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: 'auto' }}
+                      exit={{ opacity: 0, height: 0 }}
+                      transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                      className="overflow-hidden"
                     >
+                      <div className="px-3.5 py-3 rounded-lg bg-surface-container-low border border-outline-variant flex flex-col gap-2.5">
                       <div className="flex items-center justify-between gap-2">
                         <div className="min-w-0 flex-1">
                           <p className="font-body text-body-md font-semibold text-primary truncate">
@@ -534,42 +559,39 @@ export const NewVisitView: React.FC<NewVisitViewProps> = ({
                         </div>
 
                         <div className="flex items-center gap-1 shrink-0">
-                          <button
+                          <motion.button
                             type="button"
                             onClick={() => handleUpdateStockQty(line.id, -1)}
                             aria-label={`Decrease quantity for ${line.name}`}
+                            whileTap={{ scale: 0.92 }}
                             className="min-h-8 min-w-8 rounded-full bg-surface-container-lowest border border-outline-variant flex items-center justify-center text-on-surface cursor-pointer"
                           >
-                            <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
-                              remove
-                            </span>
-                          </button>
+                            <Minus className="w-4 h-4" aria-hidden="true" />
+                          </motion.button>
                           <span className="min-w-6 text-center font-body text-label-md text-on-surface tabular-nums">
                             {line.quantity}
                           </span>
-                          <button
+                          <motion.button
                             type="button"
                             onClick={() => handleUpdateStockQty(line.id, 1)}
                             disabled={
                               Boolean(matched && matched.quantity > 0 && line.quantity >= matched.quantity)
                             }
                             aria-label={`Increase quantity for ${line.name}`}
+                            whileTap={{ scale: 0.92 }}
                             className="min-h-8 min-w-8 rounded-full bg-primary text-on-primary flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                           >
-                            <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
-                              add
-                            </span>
-                          </button>
-                          <button
+                            <Plus className="w-4 h-4" aria-hidden="true" />
+                          </motion.button>
+                          <motion.button
                             type="button"
                             onClick={() => handleRemoveStockLine(line.id)}
                             aria-label={`Remove ${line.name}`}
+                            whileTap={{ scale: 0.9 }}
                             className="min-h-8 min-w-8 ml-0.5 rounded-full flex items-center justify-center text-outline hover:text-error cursor-pointer"
                           >
-                            <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
-                              close
-                            </span>
-                          </button>
+                            <X className="w-4 h-4" aria-hidden="true" />
+                          </motion.button>
                         </div>
                       </div>
 
@@ -583,30 +605,39 @@ export const NewVisitView: React.FC<NewVisitViewProps> = ({
                         aria-label={`Dosage for ${line.name}`}
                         className="w-full min-h-10 px-3 bg-surface-container-lowest border border-outline-variant rounded-md font-body text-label-md text-on-surface placeholder:text-outline focus:border-primary focus:outline-none"
                       />
-                    </li>
+                      </div>
+                    </motion.li>
                   );
                 })}
+                </AnimatePresence>
               </ul>
             )}
+            </AnimatePresence>
 
             {stock.length === 0 ? (
-              <p className="font-body text-label-sm text-on-surface-variant">
+              <p className="font-body text-label-sm text-[#233329]">
                 No stock items added yet.
               </p>
             ) : (
-              <select
-                id="visit-stock-picker"
-                value={pickerValue}
-                onChange={(e) => handleAddStockItem(e.target.value)}
-                className="w-full min-h-11 px-3 bg-surface border border-outline-variant rounded-md font-body text-body-md text-on-surface focus:border-primary focus:outline-none"
-              >
-                <option value="">+ Add syrup or tablet from stock...</option>
-                {stock.map((s) => (
-                  <option key={s.id} value={s.id} disabled={s.quantity <= 0}>
-                    {s.remedy} ({s.potency}) · {s.quantity > 0 ? `${s.quantity} left` : 'Out of stock'}
-                  </option>
-                ))}
-              </select>
+              <div className="relative">
+                <select
+                  id="visit-stock-picker"
+                  value={pickerValue}
+                  onChange={(e) => handleAddStockItem(e.target.value)}
+                  className="w-full min-h-11 pl-3 pr-11 appearance-none bg-surface border border-outline-variant rounded-md font-body text-body-md text-on-surface focus:border-primary focus:outline-none cursor-pointer"
+                >
+                  <option value="">+ Add syrup or tablet from stock...</option>
+                  {stock.map((s) => (
+                    <option key={s.id} value={s.id} disabled={s.quantity <= 0}>
+                      {s.remedy} ({s.potency}) · {s.quantity > 0 ? `${s.quantity} left` : 'Out of stock'}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  className="w-[18px] h-[18px] text-[#233329] pointer-events-none absolute right-4 top-1/2 -translate-y-1/2"
+                  aria-hidden="true"
+                />
+              </div>
             )}
           </div>
 
@@ -650,21 +681,20 @@ export const NewVisitView: React.FC<NewVisitViewProps> = ({
 
           {/* Save & Bill in POS */}
           <div className="flex flex-col gap-1.5">
-            <button
+            <motion.button
               type="button"
               onClick={() => handleSave(true)}
+              whileTap={{ scale: 0.97 }}
               className="w-full min-h-12 rounded-full bg-primary-container text-on-primary-container font-label text-label-md flex items-center justify-center gap-2 hover:bg-secondary-container transition-colors cursor-pointer"
             >
-              <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-                point_of_sale
-              </span>
+              <ReceiptText className="w-[18px] h-[18px]" aria-hidden="true" />
               Save &amp; bill in POS
-            </button>
+            </motion.button>
             <p className="font-body text-label-sm text-on-surface-variant text-center">
               Opens billing to enter prices now, or tap Save visit above to bill later.
             </p>
           </div>
-        </section>
+        </motion.section>
       </main>
     </form>
   );

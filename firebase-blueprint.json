@@ -1,0 +1,280 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated clinic staff user profile and active clinic workspace pointer.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "activeClinicId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "activeClinicId", "createdAt", "updatedAt"]
+    },
+    "Clinic": {
+      "title": "Clinic",
+      "description": "Root clinic workspace owning patients, stock, purchases, sales, and authorized staff.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerEmail": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "ownerUid", "ownerEmail", "createdAt", "updatedAt"]
+    },
+    "ClinicMember": {
+      "title": "ClinicMember",
+      "description": "Authorized device/user membership and role permission inside a clinic.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clinicId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "doctor", "staff"] },
+        "inviteId": { "type": "string", "maxLength": 128 },
+        "addedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "clinicId", "email", "displayName", "role", "addedByUid", "createdAt", "updatedAt"]
+    },
+    "ClinicInvite": {
+      "title": "ClinicInvite",
+      "description": "Admin-issued device/account authorization invite bound to a verified email and role.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clinicId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "role": { "type": "string", "enum": ["doctor", "staff"] },
+        "active": { "type": "boolean" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "clinicId", "email", "role", "active", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "PatientRecord": {
+      "title": "PatientRecord",
+      "description": "Clinic patient record including visits and clinical metadata synced across authorized devices.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clinicId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "patientCode": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "relation": { "type": "string", "enum": ["S/O", "D/O", "W/O", "C/O"] },
+        "guardianName": { "type": "string", "maxLength": 120 },
+        "age": { "type": "number" },
+        "area": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "complaint": { "type": "string", "maxLength": 600 },
+        "visits": { "type": "array" },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAtMs": { "type": "number" },
+        "version": { "type": "number" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "clinicId",
+        "patientCode",
+        "name",
+        "relation",
+        "guardianName",
+        "age",
+        "area",
+        "phone",
+        "complaint",
+        "visits",
+        "createdAt",
+        "updatedAtMs",
+        "version",
+        "createdByUid",
+        "updatedByUid",
+        "serverCreatedAt",
+        "serverUpdatedAt"
+      ]
+    },
+    "StockItemRecord": {
+      "title": "StockItemRecord",
+      "description": "Homeopathic store inventory item synced with transactional delta safety.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clinicId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "remedy": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "potency": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "quantity": { "type": "number" },
+        "minThreshold": { "type": "number" },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "price": { "type": "number" },
+        "lastUpdated": { "type": "string", "maxLength": 40 },
+        "updatedAtMs": { "type": "number" },
+        "version": { "type": "number" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "clinicId",
+        "remedy",
+        "potency",
+        "quantity",
+        "minThreshold",
+        "unit",
+        "lastUpdated",
+        "updatedAtMs",
+        "version",
+        "updatedByUid",
+        "serverCreatedAt",
+        "serverUpdatedAt"
+      ]
+    },
+    "SaleReceiptRecord": {
+      "title": "SaleReceiptRecord",
+      "description": "POS sale receipt synced idempotently by receipt ID.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clinicId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "receiptNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "patientId": { "type": "string", "maxLength": 128 },
+        "visitId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "discount": { "type": "number" },
+        "total": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["Cash", "Card", "Transfer"] },
+        "note": { "type": "string", "maxLength": 500 },
+        "updatedAtMs": { "type": "number" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "clinicId",
+        "receiptNumber",
+        "createdAt",
+        "customerName",
+        "items",
+        "subtotal",
+        "discount",
+        "total",
+        "paymentMethod",
+        "updatedAtMs",
+        "createdByUid",
+        "serverCreatedAt",
+        "serverUpdatedAt"
+      ]
+    },
+    "PurchaseRecord": {
+      "title": "PurchaseRecord",
+      "description": "Medicine stock purchase/restock log synced idempotently with stock delta.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clinicId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "stockItemId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "remedy": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "potency": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "quantityAdded": { "type": "number" },
+        "unitCost": { "type": "number" },
+        "totalCost": { "type": "number" },
+        "supplier": { "type": "string", "maxLength": 120 },
+        "invoiceNo": { "type": "string", "maxLength": 64 },
+        "purchasedAt": { "type": "string", "maxLength": 40 },
+        "note": { "type": "string", "maxLength": 400 },
+        "updatedAtMs": { "type": "number" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "clinicId",
+        "stockItemId",
+        "remedy",
+        "potency",
+        "unit",
+        "quantityAdded",
+        "unitCost",
+        "totalCost",
+        "purchasedAt",
+        "updatedAtMs",
+        "createdByUid",
+        "serverCreatedAt",
+        "serverUpdatedAt"
+      ]
+    },
+    "SyncOpRecord": {
+      "title": "SyncOpRecord",
+      "description": "Immutable idempotency operation marker preventing duplicate offline delta/sale replays.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clinicId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "entityType": { "type": "string", "enum": ["patient", "stock", "sale", "purchase"] },
+        "entityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "opType": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "appliedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "appliedAtMs": { "type": "number" },
+        "serverCreatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "clinicId", "entityType", "entityId", "opType", "appliedByUid", "appliedAtMs", "serverCreatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and active clinic workspace pointer."
+    },
+    "/clinics/{clinicId}": {
+      "schema": { "$ref": "#/entities/Clinic" },
+      "description": "Root clinic workspace document."
+    },
+    "/clinics/{clinicId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/ClinicMember" },
+      "description": "Authorized clinic staff/devices and their role permissions."
+    },
+    "/clinics/{clinicId}/invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/ClinicInvite" },
+      "description": "Admin-issued device/account authorization invites."
+    },
+    "/clinics/{clinicId}/patients/{patientId}": {
+      "schema": { "$ref": "#/entities/PatientRecord" },
+      "description": "Clinic patient records and clinical visits."
+    },
+    "/clinics/{clinicId}/stock/{stockId}": {
+      "schema": { "$ref": "#/entities/StockItemRecord" },
+      "description": "Homeopathic medicine store inventory items."
+    },
+    "/clinics/{clinicId}/sales/{saleId}": {
+      "schema": { "$ref": "#/entities/SaleReceiptRecord" },
+      "description": "POS sale receipts."
+    },
+    "/clinics/{clinicId}/purchases/{purchaseId}": {
+      "schema": { "$ref": "#/entities/PurchaseRecord" },
+      "description": "Medicine stock purchase and restock records."
+    },
+    "/clinics/{clinicId}/syncOps/{opId}": {
+      "schema": { "$ref": "#/entities/SyncOpRecord" },
+      "description": "Idempotency ledger preventing duplicate offline sync applications."
+    }
+  }
+}
