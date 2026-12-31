@@ -66,9 +66,9 @@ export const StoreStockView: React.FC<StoreStockViewProps> = ({
   return (
     <div className="flex flex-col flex-1">
       {/* Header */}
-      <header className="px-4 pt-4 pb-3 flex items-center justify-between gap-2 flex-wrap">
+      <header className="px-4 pt-6 pb-3 flex items-center justify-between gap-2 flex-wrap">
         <div>
-          <p className="font-body text-label-sm text-on-surface-variant">Ittefaq Homeo</p>
+          <p data-clinic-brand className="font-body text-label-sm text-on-surface-variant select-none">Ittefaq Homeo</p>
           <h1 className="font-headline text-headline-lg text-primary">Store stock</h1>
         </div>
 

@@ -14,7 +14,6 @@ import { PatientDetailView } from './components/PatientDetailView';
 import { PatientsView } from './components/PatientsView';
 import { PosView } from './components/PosView';
 import { PurchaseModal } from './components/PurchaseModal';
-import { PwaSyncBar } from './components/PwaSyncBar';
 import { ReceiptModal } from './components/ReceiptModal';
 import { StockImportModal } from './components/StockImportModal';
 import { StoreStockView } from './components/StoreStockView';
@@ -771,16 +770,14 @@ export default function App() {
     [runFullSync]
   );
 
-  // Track connectivity & trigger automatic sync when internet returns or tab becomes active
+  // Track connectivity & silently sync in the background when internet returns or tab becomes active
   useEffect(() => {
     const handleOnline = () => {
       setIsOnline(true);
-      showToast('Back online · Checking cloud sync');
-      void runFullSync({ pullCloud: true, silent: false });
+      void runFullSync({ pullCloud: true, silent: true });
     };
     const handleOffline = () => {
       setIsOnline(false);
-      showToast('Offline mode · Changes saved on device');
     };
     const handleVisibility = () => {
       if (
@@ -791,21 +788,50 @@ export default function App() {
         void runFullSync({ pullCloud: true, silent: true });
       }
     };
-    const handleOfflineReady = () => {
-      showToast('Ready for offline use');
-    };
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
     document.addEventListener('visibilitychange', handleVisibility);
-    window.addEventListener('ittefaq:offline-ready', handleOfflineReady);
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
       document.removeEventListener('visibilitychange', handleVisibility);
-      window.removeEventListener('ittefaq:offline-ready', handleOfflineReady);
     };
-  }, [runFullSync, showToast]);
+  }, [runFullSync]);
+
+  // Allow admin access to Sync / Backup / Sign-in cleanly without cluttering the header:
+  // open via ?settings=1 URL query or 3 quick taps on the "Ittefaq Homeo" label.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('settings') === '1') {
+      setSyncModalOpen(true);
+    }
+
+    let tapCount = 0;
+    let resetTimer: number | null = null;
+    const handleBrandTap = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target?.closest('[data-clinic-brand]')) return;
+      tapCount += 1;
+      if (resetTimer !== null) window.clearTimeout(resetTimer);
+      if (tapCount >= 3) {
+        tapCount = 0;
+        setSyncModalOpen(true);
+        return;
+      }
+      resetTimer = window.setTimeout(() => {
+        tapCount = 0;
+        resetTimer = null;
+      }, 900);
+    };
+
+    document.addEventListener('click', handleBrandTap);
+    return () => {
+      document.removeEventListener('click', handleBrandTap);
+      if (resetTimer !== null) window.clearTimeout(resetTimer);
+    };
+  }, []);
 
   // Auth listener: keep cached offline auth working when offline, verify & sync when online
   useEffect(() => {
@@ -866,6 +892,24 @@ export default function App() {
       void runFullSync({ pullCloud: true, silent: true });
     }
   }, [hydrated]);
+
+  // Hands-free background sync: auto-retry queued/failed changes every 15s
+  // and silently pull updates from other devices every 2 minutes while visible.
+  useEffect(() => {
+    if (!hydrated || !authProfile?.authorized) return;
+    let tick = 0;
+    const interval = window.setInterval(() => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      tick += 1;
+      const hasUnsynced = syncQueueRef.current.some((q) => q.status !== 'synced');
+      if (hasUnsynced) {
+        void runFullSync({ pullCloud: false, silent: true });
+      } else if (tick % 8 === 0 && document.visibilityState === 'visible') {
+        void runFullSync({ pullCloud: true, silent: true });
+      }
+    }, 15000);
+    return () => window.clearInterval(interval);
+  }, [hydrated, authProfile?.authorized, runFullSync]);
 
   const handleSignIn = async (inviteCode?: string) => {
     try {
@@ -1873,19 +1917,6 @@ export default function App() {
       <div className="min-h-screen bg-surface text-on-surface font-body relative overflow-x-clip">
         {/* Ultra-faint botanical leaf watermark behind top header area */}
         <HeaderBotanicalWatermark />
-
-        {/* Compact Offline/Sync Status & Android PWA Install Strip */}
-        <div className="relative z-10">
-          <PwaSyncBar
-            isOnline={isOnline}
-            isSyncing={isSyncing}
-            syncQueue={syncQueue}
-            conflictCount={conflicts.length}
-            authProfile={authProfile}
-            onOpenSyncCenter={() => setSyncModalOpen(true)}
-            onQuickSync={() => void runFullSync({ pullCloud: true, silent: false })}
-          />
-        </div>
 
         {/* Main Responsive Shell: Anchored header/dock with smooth AnimatePresence content transitions */}
         <div className="relative z-10">
